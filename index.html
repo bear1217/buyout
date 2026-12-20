@@ -2,109 +2,1377 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
+<base target="_top">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>即時相機測試</title>
+<meta name="apple-mobile-web-app-title" content="SHF 帳本">
+<link rel="apple-touch-icon" href="icon.png">
+<title>SHF 掃碼帳本</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap">
 <style>
-:root { color-scheme: light; --ink: #17191d; --mute: #59606a; --line: #cdd2d8; --steel: #e8eaed; --paper: #fff; --red: #d2261a; --ok: #0b7148; }
+:root {
+  color-scheme: light;
+  --ink: #17191d; --mute: #59606a; --line: #cdd2d8; --steel: #e8eaed; --paper: #fff;
+  --red: #d2261a; --red-soft: #fbe9e7; --ok: #0b7148; --warn: #8a5200;
+  --num: "Barlow Condensed", "PingFang TC", "Noto Sans TC", sans-serif;
+  --r: 5px; --nav: 60px;
+}
 * { box-sizing: border-box; margin: 0; }
-body { font: 16px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; color: var(--ink); background: var(--steel); min-height: 100dvh; display: flex; flex-direction: column; }
-header { background: var(--paper); padding: calc(14px + env(safe-area-inset-top)) 16px 14px; border-bottom: 1px solid var(--line); }
-h1 { font-size: 18px; }
-.view { position: relative; background: #111315; height: 46dvh; min-height: 280px; overflow: hidden; }
-video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.frame { position: absolute; left: 9%; right: 9%; top: 50%; height: 34%; transform: translateY(-50%); border: 3px solid #fff; border-radius: 5px; pointer-events: none; }
-.frame.hit { border-color: #35c98a; }
-.cover { position: absolute; inset: 0; background: #111315; color: #d5d9de; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
+html, body { height: 100%; }
+body {
+  font: 16px/1.5 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  color: var(--ink); background: var(--steel); -webkit-tap-highlight-color: transparent; overflow: hidden;
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; touch-action: manipulation; }
+:focus-visible { outline: 3px solid #2267c9; outline-offset: 2px; }
 [hidden] { display: none !important; }
-button { font: 700 17px/1 inherit; font-family: inherit; min-height: 56px; min-width: 210px; padding: 0 24px; color: #fff; background: var(--red); border: 0; border-radius: 5px; }
-button:disabled { opacity: .6; }
-button:focus-visible { outline: 3px solid #79aef5; outline-offset: 3px; }
-main { background: var(--paper); flex: 1; padding: 4px 16px calc(24px + env(safe-area-inset-bottom)); }
-dl > div { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-dt { color: var(--mute); } dd { overflow-wrap: anywhere; font-weight: 600; }
-.good { color: var(--ok); } .bad { color: var(--red); }
-#code { font-size: 24px; line-height: 1.25; font-variant-numeric: tabular-nums; }
-p.note { color: var(--mute); font-size: 14px; padding-top: 14px; }
+[tabindex="-1"]:focus { outline: none; }
+ul { list-style: none; padding: 0; }
+.num { font-family: var(--num); font-variant-numeric: tabular-nums; }
+
+/* ── 版面 ── */
+#app { height: 100vh; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) var(--nav) / minmax(0, 1fr); }
+header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--paper); border-bottom: 1px solid var(--line); min-height: 52px; }
+header h1 { font-size: 17px; font-weight: 700; margin-right: auto; white-space: nowrap; }
+.sync { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--mute); min-height: 36px; padding: 0 4px; white-space: nowrap; }
+.sync::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.sync[data-s=busy]::before { background: #d99a1c; }
+.sync[data-s=bad] { color: var(--red); font-weight: 600; }
+.sync[data-s=bad]::before { background: var(--red); }
+main { overflow: hidden; position: relative; }
+.view { height: 100%; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+nav { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--paper); border-top: 1px solid var(--line); }
+nav button { display: grid; place-content: center; justify-items: center; gap: 2px; font-size: 13px; color: var(--mute); }
+nav svg { width: 23px; height: 23px; }
+nav [aria-current=page] { color: var(--red); font-weight: 700; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ── 按鈕與選項 ── */
+.btn { min-height: 48px; padding: 0 18px; border-radius: var(--r); font-weight: 650; background: var(--paper); border: 1px solid #aeb5be; white-space: nowrap; }
+.btn:active { background: var(--steel); }
+.btn.red { background: var(--red); border-color: var(--red); color: #fff; }
+.btn.red:active { background: #a91c12; }
+.btn.small { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.btn.danger { color: var(--red); border-color: transparent; background: none; }
+.btn:disabled { opacity: .45; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--steel); border-radius: var(--r); padding: 3px; }
+.seg button { min-height: 38px; padding: 0 14px; font-size: 14px; font-weight: 600; color: var(--mute); border-radius: 3px; white-space: nowrap; }
+.seg [aria-pressed=true] { background: var(--ink); color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips label { position: relative; cursor: pointer; }
+.chips input { position: absolute; opacity: 0; inset: 0; }
+.chips span { display: grid; place-items: center; min-height: 44px; padding: 0 11px; border: 1px solid #aeb5be; border-radius: var(--r); font-size: 15px; background: var(--paper); user-select: none; }
+.chips input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.chips .miss input:checked + span { background: var(--red); border-color: var(--red); }
+.chips input:focus-visible + span { outline: 3px solid #2267c9; outline-offset: 2px; }
+
+/* ── 掃描 ── */
+#scan { display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--paper); overflow: hidden; }
+.finder { position: relative; height: clamp(230px, 42dvh, 430px); background: #101215; color: #fff; overflow: hidden; }
+.finder video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.guide { position: absolute; left: 50%; top: 46%; width: min(82%, 420px); aspect-ratio: 2.1; transform: translate(-50%, -50%); pointer-events: none;
+  --c: #fff; --w: 3px; --l: 26px;
+  background:
+    linear-gradient(var(--c) 0 0) 0 0/var(--l) var(--w), linear-gradient(var(--c) 0 0) 0 0/var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 100% 0/var(--l) var(--w), linear-gradient(var(--c) 0 0) 100% 0/var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 0 100%/var(--l) var(--w), linear-gradient(var(--c) 0 0) 0 100%/var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 100% 100%/var(--l) var(--w), linear-gradient(var(--c) 0 0) 100% 100%/var(--w) var(--l);
+  background-repeat: no-repeat; }
+.guide::after { content: ""; position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: #ff4a3b; }
+.finder.hit .guide { --c: #3ddc91; --w: 6px; }
+.finder.hit .guide::after { background: #3ddc91; }
+.tools { position: absolute; inset: auto 12px 12px; display: flex; gap: 8px; justify-content: center; }
+.tools button { min-height: 44px; padding: 0 14px; border-radius: var(--r); background: rgba(16,18,21,.78); color: #fff; font-size: 14px; font-weight: 600; border: 1px solid rgba(255,255,255,.35); }
+.tools [aria-pressed=true] { background: #fff; color: var(--ink); }
+.hold { position: absolute; inset: 12px 12px auto; padding: 8px 12px; text-align: center; background: #fff; color: var(--ink); border-radius: var(--r); font-size: 14px; font-weight: 600; }
+.cover { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; text-align: center; background: #101215; }
+.cover p { max-width: 30em; color: #d3d7dc; font-size: 15px; text-wrap: balance; }
+.cover .btn { min-height: 58px; min-width: 210px; font-size: 18px; }
+.cover .alt { color: #fff; text-decoration: underline; text-underline-offset: 4px; min-height: 44px; padding: 0 12px; }
+.preset { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.preset .what { flex: 1; min-width: 0; text-align: left; min-height: 44px; font-size: 13px; color: var(--mute); line-height: 1.35; }
+.preset .what b { display: block; color: var(--ink); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today { overflow-y: auto; overscroll-behavior: contain; }
+.today-head { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px 4px; }
+.today-head .num { font-size: 40px; line-height: 1; font-weight: 700; }
+.today-head small { margin-left: auto; color: var(--mute); font-size: 13px; }
+
+/* ── 清單 ── */
+.row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid var(--line); background: var(--paper); cursor: pointer; }
+.thumb { width: 52px; height: 52px; border-radius: 3px; background: var(--steel); object-fit: contain; display: grid; place-items: center; color: #8a929c; overflow: hidden; }
+.thumb img { width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+.thumb svg { width: 26px; height: 26px; }
+.row .name { font-weight: 600; font-size: 15px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: left; padding: 0; }
+.row .name.none { color: var(--red); }
+.meta { font-size: 13px; color: var(--mute); display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 2px; }
+.meta .bad { color: var(--red); font-weight: 600; }
+.meta .good { color: var(--ok); font-weight: 600; }
+.count { text-align: right; line-height: 1.1; }
+.count .num { font-size: 26px; font-weight: 700; }
+.count small { display: block; font-size: 12px; color: var(--mute); white-space: nowrap; }
+.empty { padding: 34px 24px; text-align: center; color: var(--mute); }
+.empty b { display: block; color: var(--ink); font-size: 17px; }
+
+/* ── 後台 ── */
+.stats { display: grid; grid-template-columns: repeat(2, 1fr); background: var(--ink); color: #fff; }
+.stats div { padding: 11px 16px; border-right: 1px solid #353940; border-bottom: 1px solid #353940; min-width: 0; }
+.stats dt { font-size: 13px; color: #bcc2ca; }
+.stats dd { font: 700 27px/1.15 var(--num); font-variant-numeric: tabular-nums; }
+.stats dd small { font: 500 12px/1.3 -apple-system, "PingFang TC", sans-serif; color: #bcc2ca; display: block; }
+.filters { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--line); padding: 10px 16px; display: grid; gap: 10px; }
+.filters .line { display: flex; gap: 8px; }
+.field { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #aeb5be; border-radius: var(--r); background: var(--paper); }
+textarea.field { resize: vertical; display: block; line-height: 1.4; }
+select.field { width: auto; padding-right: 8px; }
+.tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { min-height: 40px; padding: 0 12px; border-radius: var(--r); font-size: 14px; white-space: nowrap; color: var(--mute); background: var(--steel); }
+.tabs [aria-pressed=true] { background: var(--ink); color: #fff; font-weight: 600; }
+.stock-row .act { grid-column: 2 / -1; display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.stock-row .act .btn { margin-left: auto; }
+.px { display: grid; grid-template-columns: repeat(4, auto); gap: 0 14px; }
+.px dt { font-size: 12px; color: var(--mute); line-height: 1.3; }
+.px dd { font: 600 18px/1.15 var(--num); }
+.px .got dd { color: var(--ok); }
+.stock-row.gone { background: #f5f6f7; }
+.grand { background: var(--ink); color: #fff; padding: 16px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.grand b { font: 700 44px/1 var(--num); }
+.grand small { color: #bcc2ca; }
+.month { display: flex; align-items: baseline; gap: 14px; padding: 18px 16px 8px; }
+.month h2 { font-size: 17px; margin-right: auto; }
+.month span { font-size: 13px; color: var(--mute); }
+.month b { font: 700 21px/1 var(--num); color: var(--ink); }
+.more { display: block; margin: 16px auto; }
+
+/* ── 彈出表單 ── */
+dialog { border: 0; padding: 0; color: inherit; background: var(--paper); width: 100%; max-width: 100%; margin: auto 0 0; max-height: 94dvh; border-radius: 12px 12px 0 0; overflow: hidden; }
+dialog::backdrop { background: rgba(16,18,21,.55); }
+dialog[open] { animation: up .16s ease-out; }
+@keyframes up { from { transform: translateY(30px); } }
+dialog form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: 94dvh; }
+.dh { display: flex; align-items: center; gap: 12px; padding: 3px 8px 3px 16px; border-bottom: 1px solid var(--line); }
+.dh h2 { font-size: 17px; margin-right: auto; }
+.dh .x { width: 48px; height: 44px; display: grid; place-items: center; }
+.dh .x svg { width: 22px; height: 22px; }
+.db { overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 18px; display: grid; gap: 14px; align-content: start; }
+.df { display: flex; gap: 10px; padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+.dh h2 { line-height: 44px; }
+.df .red { flex: 1; min-height: 58px; font-size: 18px; }
+.df .btn { min-height: 58px; }
+.f > label, .f > .l, fieldset legend { display: block; font-size: 14px; font-weight: 650; margin-bottom: 7px; padding: 0; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+a { color: #1d5bb0; }
+.hint { font-size: 13px; color: var(--mute); margin-top: 5px; }
+.prod { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; }
+.prod .thumb { width: 72px; height: 72px; }
+.prod .code { font: 600 17px/1.3 var(--num); letter-spacing: .04em; display: flex; flex-wrap: wrap; gap: 0 12px; margin-bottom: 4px; }
+.prod .code b { color: var(--red); font: 650 14px/1.6 inherit; letter-spacing: 0; }
+.prod textarea { min-height: 62px; font-weight: 600; }
+.two-alt { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; }
+.diag li { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.diag .good { color: var(--ok); } .diag .bad { color: var(--red); }
+.steps { padding-left: 24px; display: grid; gap: 12px; }
+.found { font-size: 17px; font-weight: 700; line-height: 1.35; }
+.auto { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 6px 0 0; }
+.auto dt { font-size: 12px; color: var(--mute); line-height: 1.4; }
+.auto dd { margin: 0; font: 600 20px/1.2 var(--num); min-width: 48px; }
+.sk { display: block; height: 14px; margin: 7px 0; border-radius: 3px; background: linear-gradient(90deg, #dfe3e7 30%, #f2f4f5 50%, #dfe3e7 70%) 0 0/300% 100%; animation: sk 1.2s linear infinite; }
+.sk.half { width: 55%; }
+@keyframes sk { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.alts button { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); margin-top: 6px; font-size: 14px; }
+details summary { min-height: 44px; display: flex; align-items: center; font-size: 14px; font-weight: 650; cursor: pointer; gap: 6px; }
+details summary::before { content: "＋"; }
+details[open] summary::before { content: "－"; }
+.stepper { display: grid; grid-template-columns: 64px 1fr 64px; border: 1px solid #aeb5be; border-radius: var(--r); overflow: hidden; }
+.stepper button { min-height: 58px; font-size: 28px; background: var(--steel); line-height: 1; }
+.stepper input { border: 0; text-align: center; font: 700 32px/1 var(--num); width: 100%; min-width: 0; }
+.md { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; align-items: center; }
+.md select { width: 100%; }
+.alt-link { color: #1d5bb0; text-decoration: underline; padding: 8px 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.f .chips + .field { margin-top: 8px; }
+.meta .sty { color: var(--ink); font-weight: 700; }
+.picks { display: grid; gap: 8px; }
+.picks .btn { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 56px; text-align: left; }
+.picks .btn span { overflow-wrap: anywhere; }
+.picks small { flex: none; font-weight: 500; color: #555c66; }
+.grid { display: grid; gap: 18px; }
+.err { color: var(--red); font-weight: 600; font-size: 14px; }
+.err:empty { display: none; }
+
+.photos { display: flex; flex-wrap: wrap; gap: 8px; }
+.photos .ph { position: relative; width: 84px; height: 84px; border-radius: var(--r); overflow: hidden; background: var(--steel); display: grid; place-items: center; font-size: 12px; color: var(--mute); }
+.photos .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photos .ph button { position: absolute; right: 0; top: 0; min-width: 34px; height: 34px; padding: 0 8px; background: rgba(16,18,21,.82); color: #fff; font-size: 13px; }
+.photos .add { width: 84px; height: 84px; border: 1px dashed #7d858f; border-radius: var(--r); font-size: 14px; font-weight: 600; }
+.snap { position: relative; margin-bottom: 8px; background: #101215; border-radius: var(--r); overflow: hidden; }
+.snap video { width: 100%; height: 46dvh; object-fit: cover; display: block; }
+.snap div { position: absolute; inset: auto 0 10px; display: flex; justify-content: center; gap: 8px; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 15px; cursor: pointer; }
+.check input { width: 24px; height: 24px; accent-color: var(--ink); flex: none; }
+#toast { position: fixed; left: 12px; right: 12px; bottom: calc(var(--nav) + 12px); z-index: 10; max-width: 520px; margin: auto; display: flex; align-items: center; gap: 12px; background: var(--ink); color: #fff; padding: 8px 8px 8px 16px; border-radius: var(--r); min-height: 54px; border: 1px solid #454a52; }
+#toast span { flex: 1; min-width: 0; font-size: 15px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#toast button { min-height: 44px; padding: 0 14px; color: #ffb4ac; font-weight: 700; white-space: nowrap; }
+#toast.bad { background: var(--red); } #toast.bad button { color: #fff; }
+
+@media (min-width: 900px) {
+  #app { grid-template: auto minmax(0, 1fr) / 92px minmax(0, 1fr); }
+  header { grid-column: 1 / -1; padding: 8px 24px; }
+  nav { grid-row: 2; grid-template: repeat(3, 78px) / 1fr; border-top: 0; border-right: 1px solid var(--line); }
+  #scan { grid-template: auto minmax(0, 1fr) / minmax(0, 1.2fr) minmax(340px, 1fr); }
+  .finder { grid-row: 1 / 3; height: 100%; }
+  .today, .preset { border-left: 1px solid var(--line); }
+  .stats { grid-template-columns: repeat(4, 1fr); }
+  .stats div { padding: 14px 24px; }
+  .filters { grid-template-columns: minmax(280px, 420px) 1fr; align-items: center; padding: 12px 24px; }
+  .tabs { margin: 0; padding: 0; }
+  .row { padding: 11px 24px; }
+  .row:hover { background: #f7f8f9; }
+  .stock-row { grid-template-columns: 52px minmax(0, 1fr) 80px 400px; gap: 4px 20px; }
+  .stock-row .act { grid-column: auto; }
+  .px { grid-template-columns: repeat(4, 66px); gap: 0 8px; }
+  .month { padding: 22px 24px 8px; }
+  dialog { width: 480px; margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  dialog form { height: 100%; max-height: none; }
+  #toast { bottom: 20px; }
+}
+@media (max-width: 360px) { .seg button { padding: 0 9px; } }
+@media (max-height: 620px) and (max-width: 899px) { .finder { height: 230px; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
 </head>
 <body>
-<header><h1>即時相機測試</h1></header>
-<div class="view">
-  <video id="video" playsinline muted></video>
-  <div class="frame" id="frame"></div>
-  <div class="cover" id="cover"><p id="msg">按下按鈕，跳出詢問時選「允許」</p><button type="button" id="start">開啟相機</button></div>
+<div id="app">
+  <header>
+    <h1 id="title">掃描建檔</h1>
+    <button type="button" class="btn small" data-act="diag">檢查</button>
+    <button class="sync" id="sync" data-act="refresh" data-s="busy" aria-live="polite">載入中</button>
+  </header>
+
+  <main>
+    <section id="scan" class="view" aria-label="掃描建檔">
+      <div class="finder" id="finder">
+        <video id="video" playsinline muted autoplay></video>
+        <div class="guide"></div>
+        <div class="hold" id="hold" hidden>這盒已掃過。同款再加一件，先移開再對準</div>
+        <div class="tools" id="tools" hidden>
+          <button type="button" data-act="torch" id="torch" aria-pressed="false" hidden>補光</button>
+          <button type="button" data-act="zoom" id="zoom" aria-pressed="false" hidden>2 倍</button>
+          <button type="button" data-act="photo">拍照辨識</button>
+          <button type="button" data-act="manual">手動輸入</button>
+        </div>
+        <div class="cover" id="cover">
+          <p id="coverText">對準盒背條碼就會自動讀取</p>
+          <button type="button" class="btn red" data-act="start" id="startBtn">開始掃描</button>
+          <div class="two-alt"><button type="button" class="alt" data-act="camHelp" id="helpBtn" hidden>怎麼開權限</button><button type="button" class="alt" data-act="camRetry" id="retryBtn" hidden>再試即時相機</button><button type="button" class="alt" data-act="manual">手動輸入條碼</button></div>
+        </div>
+      </div>
+      <div class="preset">
+        <button type="button" class="what" data-act="preset">每件預設（點此修改）<b id="presetText"></b></button>
+        <div class="seg" role="group" aria-label="掃描方式">
+          <button type="button" data-act="mode" data-v="form">逐件填</button>
+          <button type="button" data-act="mode" data-v="fast">連續掃</button>
+        </div>
+      </div>
+      <div class="today">
+        <div class="today-head"><span class="num" id="todayQty">0</span><span>件，今天建檔</span><small id="todayRows"></small></div>
+        <ul id="todayList"></ul>
+      </div>
+    </section>
+
+    <section id="stock" class="view" aria-label="庫存" hidden>
+      <dl class="stats" id="stats"></dl>
+      <div class="filters">
+        <div class="line">
+          <input class="field" id="q" type="search" placeholder="搜尋品名、條碼、備註" aria-label="搜尋庫存" autocomplete="off">
+          <select class="field" id="sort" aria-label="排序">
+            <option value="new">最新</option><option value="name">品名</option><option value="left">在庫多</option><option value="price">開價高</option><option value="used">二手價高</option>
+          </select>
+        </div>
+        <div class="tabs" id="tabs" role="group" aria-label="篩選"></div>
+      </div>
+      <ul id="stockList"></ul>
+      <button type="button" class="btn more" data-act="more" id="more" hidden>顯示更多</button>
+    </section>
+
+    <section id="sales" class="view" aria-label="銷售紀錄" hidden><div id="salesList"></div></section>
+  </main>
+
+  <nav aria-label="主選單">
+    <button type="button" data-act="nav" data-v="scan"><svg viewBox="0 0 24 24"><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4M7 8v8M10.5 8v8M14 8v8M17 8v8"/></svg>掃描</button>
+    <button type="button" data-act="nav" data-v="stock"><svg viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5l9 4.5 9-4.5M12 12v9"/></svg>庫存</button>
+    <button type="button" data-act="nav" data-v="sales"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6"/></svg>銷售</button>
+  </nav>
 </div>
-<main>
-  <dl aria-live="polite">
-    <div><dt>相機</dt><dd id="cam">還沒開啟</dd></div>
-    <div><dt>讀到的條碼</dt><dd id="code">–</dd></div>
-    <div><dt>讀取次數</dt><dd id="count">0</dd></div>
-  </dl>
-  <p class="note">這一頁只測試相機，不會存檔，畫面也不會傳出去。</p>
-</main>
+
+<input type="file" id="file" accept="image/*" capture="environment" hidden>
+<input type="file" id="shot" accept="image/*" capture="environment" hidden>
+<dialog id="dlg"><form id="form" novalidate></form></dialog>
+<div id="toast" role="status" hidden></div>
+
 <script>
 (function () {
 'use strict';
+
+/* ═════════ 基本工具 ═════════ */
 const $ = id => document.getElementById(id);
-const ZX = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/';
-const video = $('video'), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-let ready = null, stream = null, loop = 0, last = '', lastAt = 0, n = 0;
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const money = n => '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const numOr = v => { const s = String(v == null ? '' : v).replace(/[,\s$]/g, ''); return s === '' || isNaN(s) || +s < 0 ? '' : +s; };
+const sum = (a, f) => a.reduce((n, x) => n + (Number(f(x)) || 0), 0);
+const midnight = () => new Date().setHours(0, 0, 0, 0);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('shf.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('shf.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const BOX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6zM9 7h6v7H9z"/></svg>';
+const X = '<button type="button" class="x" data-act="close" aria-label="關閉"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button>';
 
-function load() {
-  return ready || (ready = new Promise((ok, no) => {
-    const s = document.createElement('script');
-    s.src = ZX + 'iife/reader/index.js'; s.crossOrigin = 'anonymous';
-    s.integrity = 'sha384-4bgR7L4gLLFj4JAqkIitb1UdvY6YljSWi2e40joYsNNWINRFTKQuWvMBMVIeFOgh';
-    s.onload = ok; s.onerror = () => no(new Error('load'));
-    document.head.appendChild(s);
-  }).then(() => ZXingWASM.prepareZXingModule({ overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? ZX + 'reader/' + p : pre + p }, fireImmediately: true }))
-    .catch(e => { ready = null; throw e; }));
+const DEFAULTS = {
+  conds: ['全新未拆', '已拆完整', '有缺件', '零件用'],
+  misses: ['缺手型', '缺頭雕', '缺特效件', '缺武器', '缺支架', '缺說明書', '盒損', '關節鬆', '掉漆'],
+  channels: ['現場', '其他'], locs: []
+};
+const VERSION = 5; // 要和 Code.gs 相同
+const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
+const title = x => x.zh || x.name || '';
+const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
+const S = {
+  items: [], sales: [], products: {}, settings: DEFAULTS, sheetUrl: '',
+  queue: store.get('queue', []), pin: store.get('pin', ''), api: store.get('api', ''),
+  mode: store.get('mode', 'form'), preset: store.get('preset', null),
+  view: 'scan', filter: 'all', limit: 80, loaded: false, alts: {}, ver: -1, autoPhoto: store.get('autoPhoto', false)
+};
+
+/* ═════════ 與試算表連線 ═════════
+   放在 Apps Script 裡：走 google.script.run。放在 GitHub 等外部網站：用部署網址＋通行碼連線。 */
+const inGas = () => !!(window.google && google.script && google.script.run);
+/** 從貼上的文字找出部署網址，整理成固定格式；不是正確的網址就回傳空字串。 */
+function execUrl(s) {
+  const m = String(s || '').match(/script\.google\.com\/(?:[\w.\-]+\/)*s\/([\w-]{20,})\/exec/);
+  return m ? 'https://script.google.com/macros/s/' + m[1] + '/exec' : '';
 }
-function say(id, text, cls) { $(id).textContent = text; $(id).className = cls || ''; }
+const execId = u => (String(u).match(/\/s\/([\w-]+)\/exec/) || [])[1] || '';
 
-async function start() {
-  $('start').disabled = true; $('msg').textContent = '正在開啟相機';
+async function callOutside(fn, args) {
+  if (!S.api) throw new Error('NO_URL');
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 70000);
+  let text;
   try {
-    if (!navigator.mediaDevices) throw new Error('這個瀏覽器不支援即時相機');
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-    video.srcObject = stream; await video.play().catch(() => {});
-    $('cover').hidden = true;
-    say('cam', '正常，可以使用', 'good');
-    scan(++loop);
+    // 純文字內容、不帶登入資訊：瀏覽器才不會擋，也不受登入多個 Google 帳號影響
+    const r = await fetch(S.api, { method: 'POST', body: JSON.stringify({ pin: S.pin, fn, args }), credentials: 'omit', signal: stop.signal });
+    text = await r.text();
+  } catch (e) { throw new Error(stop.signal.aborted ? 'TIMEOUT' : 'NO_LINK'); }
+  finally { clearTimeout(t); }
+  let j;
+  try { j = JSON.parse(text); } catch (e) { throw new Error(/doPost/.test(text) ? 'NO_POST' : 'NO_LINK'); }
+  if (!j.ok) throw new Error(j.error);
+  return j.data;
+}
+
+function call(fn, args) {
+  if (!inGas()) return callOutside(fn, args);
+  return new Promise((ok, no) => {
+    const t = setTimeout(() => no(new Error('TIMEOUT')), 70000);
+    const g = google.script.run;
+    if (typeof g.api !== 'function') { clearTimeout(t); return no(new Error('NO_API')); }
+    g
+      .withSuccessHandler(r => {
+        clearTimeout(t);
+        const j = JSON.parse(r);
+        j.ok ? ok(j.data) : no(new Error(j.error));
+      })
+      .withFailureHandler(e => { clearTimeout(t); no(e); })
+      .api(JSON.stringify({ pin: S.pin, fn, args }));
+  });
+}
+
+/** 把錯誤翻成「發生什麼事、怎麼處理」。 */
+function explain(e) {
+  const m = String(e && e.message || e);
+  if (navigator.onLine === false) return '手機目前沒有網路。先存檔就好，連線後會自動補上。';
+  if (m === 'NO_URL') return '還沒連到你的帳本，請先填部署網址和通行碼。';
+  if (m === 'NO_LINK') return S.loaded ? '連線中斷，請確認網路後再試一次。' : '連不到 Apps Script。請確認：網址正確、Code.gs 已換新版並用「新版本」部署、存取權是「所有人」。';
+  if (m === 'NO_POST') return 'Code.gs 是舊版，還不能從這個網頁連線。請貼上新版，再用「新版本」重新部署。';
+  if (m === 'NO_API') return '找不到後端程式。請確認 Code.gs 已完整貼上並存檔，再用「新版本」重新部署。';
+  if (m === 'TIMEOUT') return '等太久沒有回應，網路可能不穩，請再試一次。';
+  if (m === 'BUSY') return '試算表正在忙，請幾秒後再試。';
+  if (m === 'NO_PIN' || m === 'BAD_PIN' || m === 'PIN_LOCKED') return '目前登入的帳號沒有權限，請改用帳本擁有者的 Google 帳號，或輸入通行碼。';
+  if (/permission|authoriz|權限|授權|requireAllScopes/i.test(m)) return 'Apps Script 還沒授權完成。請在編輯器執行一次 setup，把所有權限都勾選並允許。（' + m + '）';
+  if (/NetworkError|Failed to fetch|連線/i.test(m)) return '連線中斷，請確認網路後再試一次。';
+  if (m === '未知的操作') return 'Code.gs 是舊版。請貼上新版，再用「新版本」重新部署。';
+  return '系統回報：' + m;
+}
+
+function authProblem(e) {
+  const m = e.message;
+  if (m === 'NO_URL') { openLink(); return true; }
+  if (m === 'NO_PIN') { info('還不能使用', '這個網址只開放給帳本擁有者。請擁有者在試算表選單「SHF 帳本 → 設定通行碼」設定後，再把通行碼給你。'); return true; }
+  if (m === 'PIN_LOCKED') { info('暫時鎖定', '通行碼錯誤次數過多，請 10 分鐘後再試。'); return true; }
+  if (m === 'BAD_PIN') { askPin(); return true; }
+  return false;
+}
+
+function setData(d) {
+  d.items.forEach(x => { x.style = x.style || ''; });
+  S.items = d.items; S.sales = d.sales; S.ver = d.ver; S.sheetUrl = d.sheetUrl || S.sheetUrl;
+  S.products = {};
+  d.products.forEach(p => { S.products[p.jan] = p; });
+  S.settings = Object.assign({}, DEFAULTS, d.settings);
+  S.queue.forEach(applyLocal); // 還沒上傳的動作疊回去
+}
+
+async function boot() {
+  status();
+  try {
+    if (S.queue.length) await flush();
+    const n = opCount;
+    const d = await call('boot');
+    if (n !== opCount) { setTimeout(boot, 1500); if (S.loaded) return; } // 載入途中又有新動作，稍後再對一次
+    setData(d);
+    if (d.version !== VERSION && !S.warned) { S.warned = true; info('兩個檔案版本不同', 'Code.gs 和 index.html 要一起更新。請兩個檔都貼上新版並存檔，再到「部署 → 管理部署作業 → 編輯」，版本選「新版本」。'); }
+    S.loaded = true; offline = false;
+    store.set('cache', d);
+    renderAll();
+    fillNames();
   } catch (e) {
-    say('cam', '開不起來（' + (e.name || 'Error') + '：' + (e.message || '') + '）', 'bad');
-    $('msg').textContent = '相機沒有開啟。請截圖這個畫面。'; $('start').textContent = '再試一次';
+    if (!authProblem(e)) { offline = true; toast(explain(e), { label: '檢查', fn: openDiag }, true); }
   }
-  $('start').disabled = false;
+  status();
 }
-async function scan(me) {
-  let k = 0;
-  while (me === loop && stream) {
-    const w = video.videoWidth, h = video.videoHeight;
-    if (w && !document.hidden) {
-      const s = Math.min(1, 1280 / Math.max(w, h));
-      cv.width = Math.round(w * s); cv.height = Math.round(h * s);
-      cx.drawImage(video, 0, 0, cv.width, cv.height);
-      try {
-        await load();
-        const r = await ZXingWASM.readBarcodes(cx.getImageData(0, 0, cv.width, cv.height), { formats: ['EAN13', 'EAN8', 'UPCA'], tryHarder: ++k % 3 === 0, maxNumberOfSymbols: 1 });
-        if (r[0] && r[0].text) hit(r[0].text);
-      } catch (e) { say('code', '解碼元件載入失敗，請檢查網路', 'bad'); await new Promise(r => setTimeout(r, 1500)); }
+
+let flushing = null, offline = false, retry = 0, flushTimer, opCount = 0;
+
+/** 所有變更都走這裡：畫面立刻更新，背景再上傳。 */
+function commit(op) {
+  applyLocal(op);
+  S.queue.push(op);
+  opCount++;
+  store.set('queue', S.queue);
+  status();
+  clearTimeout(flushTimer);
+  flushTimer = setTimeout(flush, 350);
+}
+
+function flush() {
+  if (!flushing) flushing = push().finally(() => { flushing = null; status(); sendPhotos(); });
+  return flushing;
+}
+
+async function push() {
+  while (S.queue.length) {
+    const batch = S.queue.slice(0, 40);
+    status();
+    let res;
+    try { res = await call('sync', { ops: batch }); }
+    catch (e) {
+      if (!authProblem(e)) {
+        offline = true;
+        clearTimeout(flushTimer);
+        flushTimer = setTimeout(flush, Math.min(30000, 2000 * Math.pow(2, retry++)));
+      }
+      return;
     }
-    await new Promise(r => setTimeout(r, 40));
+    if (offline) setTimeout(fillNames, 0); // 斷線期間掃的，補查品名
+    offline = false; retry = 0;
+    S.queue.splice(0, batch.length);
+    opCount++;
+    store.set('queue', S.queue);
+    if (res.ver === S.ver + 1) S.ver = res.ver; // 中間沒有別人寫入，不用重新載入
+    const bad = res.results.filter(r => !r.ok);
+    if (bad.length) { toast('有 ' + bad.length + ' 筆沒存成功：' + bad[0].error, null, true); setTimeout(boot, 300); }
   }
 }
-function hit(code) {
-  const now = Date.now();
-  if (code !== last || now - lastAt > 1300) { say('code', code, 'good'); $('count').textContent = ++n; $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 450); }
-  last = code; lastAt = now;
+
+function status() {
+  const el = $('sync'), n = S.queue.length + shots.length;
+  const [s, t] = offline ? ['bad', n ? n + ' 筆未上傳，點此重試' : '未連線，點此重試']
+    : n ? ['busy', '上傳中 ' + n + ' 筆'] : !S.loaded ? ['busy', '載入中'] : ['ok', '已同步'];
+  el.dataset.s = s; el.textContent = t;
 }
-$('start').addEventListener('click', start);
-document.addEventListener('visibilitychange', () => { // 切回來時相機可能已被系統關掉
-  if (!document.hidden && stream && stream.getVideoTracks()[0].readyState === 'ended') { loop++; stream = null; $('cover').hidden = false; start(); }
+
+/* ── 實物照：先壓縮存在手機，資料同步後在背景一張張上傳 ── */
+let shots = [], sending = false; // {pid, id, data}
+const idb = new Promise(ok => {
+  try {
+    const q = indexedDB.open('shf', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('shots', { keyPath: 'pid' });
+    q.onsuccess = () => ok(q.result); q.onerror = () => ok(null);
+  } catch (e) { ok(null); }
 });
-load().catch(() => {});
+const idbDo = async fn => { const db = await idb; if (db) try { fn(db.transaction('shots', 'readwrite').objectStore('shots')); } catch (e) {} };
+async function loadShots() {
+  const db = await idb; if (!db) return;
+  const q = db.transaction('shots').objectStore('shots').getAll();
+  q.onsuccess = () => { const have = shots.map(s => s.pid); shots = q.result.filter(s => !have.includes(s.pid)).concat(shots); status(); sendPhotos(); };
+}
+function queuePhoto(id, p) {
+  const s = { pid: p.pid, id, data: p.data };
+  shots.push(s); photoCache[p.pid] = p.data;
+  idbDo(o => o.put(s)); status(); sendPhotos();
+}
+async function sendPhotos() {
+  if (sending || offline || !S.loaded) return;
+  sending = true;
+  while (shots.length && !S.queue.length) { // 先等建檔資料上傳完
+    const s = shots[0];
+    try {
+      const r = await call('photo', { id: s.id, pid: s.pid, data: s.data.split(',')[1] });
+      if (r.ver === S.ver + 1) S.ver = r.ver;
+      const it = item(s.id);
+      if (it && r.photos) { it.photos = r.photos; photoCache[r.file] = s.data; }
+      shots = shots.filter(x => x !== s); idbDo(o => o.delete(s.pid));
+    } catch (e) {
+      if (!authProblem(e)) { offline = true; clearTimeout(flushTimer); flushTimer = setTimeout(resume, Math.min(30000, 2000 * Math.pow(2, retry++))); }
+      break;
+    }
+    status();
+  }
+  sending = false; status();
+}
+/** 斷線後恢復：先確認連得上，再續傳資料與照片。 */
+async function resume() {
+  if (S.queue.length) return flush();
+  try { await call('ver'); offline = false; retry = 0; } catch (e) { flushTimer = setTimeout(resume, Math.min(30000, 2000 * Math.pow(2, retry++))); }
+  status(); sendPhotos();
+}
+const photoCache = {};
+const photoIds = it => (String(it.photos || '').match(/\/d\/[\w-]+/g) || []).map(s => s.slice(3));
+function shrink(src, w, h) {
+  const k = Math.min(1, 1440 / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return { pid: uid('P'), data: c.toDataURL('image/jpeg', .8) };
+}
+
+/* ── 別台裝置有新資料時自動更新 ── */
+setInterval(async () => {
+  if (document.hidden || dlg.open || S.view === 'scan' || !S.loaded || S.queue.length || sending || offline || flushing) return;
+  try { const v = await call('ver'); if (v !== S.ver && !dlg.open && !S.queue.length) boot(); } catch (e) {}
+}, 8000);
+
+/* ═════════ 本機資料（與後端 apply_ 同規則） ═════════ */
+const item = id => S.items.find(x => x.id === id);
+const salesOf = id => S.sales.filter(x => x.item === id);
+
+function total(it) {
+  if (!it) return;
+  const l = salesOf(it.id);
+  it.sold = sum(l, s => s.qty); it.left = it.qty - it.sold; it.revenue = sum(l, s => s.amount);
+}
+
+function applyLocal(op) {
+  if (op.t === 'add') {
+    if (item(op.id)) return;
+    const p = S.products[op.d.jan] || {};
+    const it = Object.assign({ style: '', miss: '', note: '', loc: '', cost: '', price: '' }, op.d, { id: op.id });
+    PF.forEach(k => { it[k] = it[k] || (k === 'used' && it.style ? '' : p[k]) || ''; });
+    S.items.push(it); shareUsed(it, '', 'used' in op.d); total(it);
+  } else if (op.t === 'edit') {
+    const it = item(op.id); if (!it) return;
+    const was = it.style;
+    Object.assign(it, op.d); shareUsed(it, was, 'used' in op.d); total(it);
+    if (it.style !== was) salesOf(it.id).forEach(s => { s.name = fullName(it); });
+  } else if (op.t === 'del') {
+    S.items = S.items.filter(x => x.id !== op.id);
+  } else if (op.t === 'sell') {
+    if (S.sales.some(s => s.id === op.id)) return;
+    const it = item(op.item); if (!it) return;
+    S.sales.push(Object.assign({ id: op.id, item: it.id, jan: it.jan, name: fullName(it) }, op.d)); total(it);
+  } else if (op.t === 'sellEdit') {
+    const s = S.sales.find(x => x.id === op.id); if (s) { Object.assign(s, op.d); total(item(s.item)); }
+  } else if (op.t === 'unsell') {
+    const s = S.sales.find(x => x.id === op.id); if (!s) return;
+    S.sales = S.sales.filter(x => x !== s); total(item(s.item));
+  } else if (op.t === 'product') {
+    putProduct(Object.assign({ jan: op.jan }, op.d));
+  }
+}
+
+function putProduct(p) {
+  const q = S.products[p.jan] = Object.assign({ zh: '', name: '', model: '', release: '', msrp: '', used: '', basis: '', img: '', ref: '' }, S.products[p.jan], p);
+  S.items.forEach(x => { if (x.jan === p.jan) PF.forEach(k => { if (k !== 'used' || !x.style) x[k] = q[k]; }); });
+  S.sales.forEach(x => { if (x.jan === p.jan) x.name = fullName({ zh: q.zh, name: q.name, style: (item(x.item) || {}).style }); });
+}
+
+/* ── 款式：同條碼底下再分款，二手價只跟同款共用 ── */
+const styles = jan => jan ? [...new Set(S.items.filter(x => x.jan === jan && x.style).sort((a, b) => b.at - a.at).map(x => x.style))] : [];
+/** 這件如果是 style 這一款，二手價該是多少（還沒手動填的時候）。 */
+function usedFor(jan, style, it) {
+  if (!style) return (S.products[jan] || {}).used;
+  if (it && it.style === style) return it.used;
+  const m = S.items.find(x => x.id !== (it && it.id) && x.jan === jan && x.style === style && x.used !== '');
+  return m ? m.used : it && it.style ? it.used : '';
+}
+function shareUsed(it, was, typed) { // 與後端 styleUsed_ 同規則
+  if (!it.jan || (!it.style && !was)) return;
+  if (!it.style) { it.used = (S.products[it.jan] || {}).used || ''; return; }
+  if (!typed && was === it.style) return;
+  const used = typed ? it.used : usedFor(it.jan, it.style, Object.assign({}, it, { style: was }));
+  S.items.forEach(x => { if (x.jan === it.jan && x.style === it.style) x.used = used; });
+}
+
+/* ── 品名查詢：排隊進行，不擋掃描 ── */
+const looking = {}, missed = {}, failed = {};
+let chain = Promise.resolve();
+function lookup(jan, force, now) { // now：表單正等著看結果，不跟其他條碼排隊
+  if (!jan || looking[jan]) return looking[jan];
+  if (!force && ((S.products[jan] || {}).name || missed[jan])) return Promise.resolve();
+  delete failed[jan]; delete missed[jan];
+  const job = looking[jan] = (now ? Promise.resolve() : chain).then(() => call('lookup', { jan, force })).then(p => {
+    delete looking[jan];
+    if (p.alts && p.alts.length) S.alts[jan] = p.alts;
+    if (p.name) { merge(p); findPrice(jan); } else missed[jan] = p.errs || [];
+    onProduct(jan); renderAll();
+  }).catch(e => { delete looking[jan]; failed[jan] = explain(e); onProduct(jan); });
+  if (!now) chain = job;
+  return job;
+}
+/** 伺服器查到的資料併進來，再疊上還沒上傳的手動修改。 */
+function merge(p) { putProduct(p); S.queue.filter(o => o.t === 'product' && o.jan === p.jan).forEach(applyLocal); }
+
+/* 台灣二手價查得比較慢，另外排一條隊 */
+const pricing = {};
+let priceChain = Promise.resolve();
+function findPrice(jan, force) {
+  const p = S.products[jan];
+  if (!p || !p.zh || pricing[jan] || (p.basis && !force)) return Promise.resolve();
+  pricing[jan] = true;
+  return priceChain = priceChain.then(() => call('price', { jan })).then(merge).catch(() => {}).then(() => { delete pricing[jan]; onProduct(jan); renderAll(); });
+}
+function fillNames() {
+  const jans = [...new Set(S.items.filter(x => x.jan && !title(x)).map(x => x.jan))];
+  jans.slice(0, 15).forEach(j => lookup(j));
+  Object.keys(S.products).filter(j => !S.products[j].basis).slice(0, 10).forEach(j => findPrice(j));
+}
+
+/* ═════════ 條碼解碼 ═════════ */
+const ZX = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/';
+const FORMATS = ['EAN13', 'EAN8', 'UPCA'];
+let native = null, zxReady = null;
+
+function loadZX() {
+  return zxReady || (zxReady = new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = ZX + 'iife/reader/index.js';
+    s.integrity = 'sha384-4bgR7L4gLLFj4JAqkIitb1UdvY6YljSWi2e40joYsNNWINRFTKQuWvMBMVIeFOgh';
+    s.crossOrigin = 'anonymous';
+    s.onload = ok; s.onerror = () => no(new Error('解碼元件載入失敗'));
+    document.head.appendChild(s);
+  }).then(() => ZXingWASM.prepareZXingModule({
+    overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? ZX + 'reader/' + p : pre + p }, fireImmediately: true
+  })).catch(e => { zxReady = null; throw e; }));
+}
+async function initDecoder() {
+  try {
+    if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('ean_13'))
+      native = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] });
+  } catch (e) { native = null; }
+  loadZX().catch(() => {});
+}
+
+function validJan(s) {
+  s = String(s || '').replace(/\D/g, '');
+  if (![8, 12, 13].includes(s.length)) return '';
+  const d = s.split('').map(Number), c = d.pop();
+  const t = d.reverse().reduce((n, x, i) => n + x * (i % 2 ? 1 : 3), 0);
+  return (10 - t % 10) % 10 === c ? s : '';
+}
+async function viaZX(cv, hard) {
+  await loadZX();
+  const img = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
+  const r = await ZXingWASM.readBarcodes(img, { formats: FORMATS, tryHarder: !!hard, maxNumberOfSymbols: 4 });
+  return r.map(x => validJan(x.text)).find(Boolean) || '';
+}
+async function viaNative(cv) {
+  try { return (await native.detect(cv)).map(x => validJan(x.rawValue)).find(Boolean) || ''; }
+  catch (e) { native = null; return ''; }
+}
+
+/* ═════════ 相機 ═════════ */
+const video = $('video'), finder = $('finder');
+const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+const cam = { stream: null, on: false, photo: false, loop: 0, err: '' }; // photo：即時相機不能用，改成一張張拍
+/** 網頁框架有沒有擋相機；瀏覽器不提供這項資訊時回傳 false。 */
+function camBlocked() {
+  try { const p = document.permissionsPolicy || document.featurePolicy; return !!p && !p.allowsFeature('camera'); } catch (e) { return false; }
+}
+/** 大按鈕永遠是「按了就能用」的那一個：即時相機不行就直接變成拍照。 */
+function drawCover() {
+  $('startBtn').textContent = cam.photo ? '拍照掃描' : '開始掃描';
+  $('coverText').textContent = cam.photo ? '拍下盒背條碼，會自動搜尋並填入' : '對準盒背條碼就會自動讀取';
+  $('retryBtn').hidden = !cam.photo;
+  $('helpBtn').hidden = !cam.photo || camBlocked();
+}
+const seen = { jan: '', at: 0, since: 0 };   // 同一盒停在鏡頭前不會重複觸發
+let candidate = '', frame = 0, audio;
+
+function beep(ok) {
+  try {
+    if (!audio) return;
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+    o.frequency.value = ok ? 1480 : 320; o.type = ok ? 'sine' : 'square';
+    g.gain.setValueAtTime(.22, t); g.gain.exponentialRampToValueAtTime(.001, t + .13);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .14);
+  } catch (e) {}
+  if (ok && navigator.vibrate) navigator.vibrate(45);
+}
+
+async function startCam() {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+  $('startBtn').disabled = true; $('coverText').textContent = '正在開啟相機';
+  try {
+    if (!navigator.mediaDevices) throw new Error('unsupported');
+    const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    cam.stream = st; video.srcObject = st;
+    await video.play().catch(() => {});
+    cam.on = true; cam.photo = false; cam.err = ''; store.set('photoMode', false);
+    drawCover();
+    const tr = st.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
+    if (cap.focusMode && cap.focusMode.includes('continuous')) tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    $('torch').hidden = !cap.torch; $('torch').setAttribute('aria-pressed', 'false');
+    const z = !!(cap.zoom && cap.zoom.max >= 2);
+    $('zoom').hidden = !z;
+    if (z && store.get('zoom', false)) setZoom(true);
+    $('cover').hidden = true; $('tools').hidden = false;
+    scanLoop();
+  } catch (e) {
+    cam.err = (e.name || 'Error') + (e.message ? '：' + e.message : '');
+    toast(cam.photo ? '即時相機還是開不起來，請用拍照掃描' : '即時相機開不起來，改用拍照掃描');
+    cam.photo = true;
+    store.set('photoMode', e.name !== 'NotFoundError'); // 下次打開就直接是拍照，不用再失敗一次
+    drawCover();
+    watchPermission();
+  }
+  $('startBtn').disabled = false;
+}
+/** 使用者從設定改成允許後，自動開始掃描，不用再按一次。 */
+async function watchPermission() {
+  try {
+    const p = await navigator.permissions.query({ name: 'camera' });
+    p.onchange = () => { if (p.state === 'granted' && !cam.on && S.view === 'scan') { close(); startCam(); } };
+  } catch (e) {}
+}
+function stopCam() {
+  cam.on = false; cam.loop++;
+  if (cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+  cam.stream = null; video.srcObject = null;
+  $('cover').hidden = false; $('tools').hidden = true;
+  drawCover();
+}
+async function setZoom(on) {
+  try {
+    await cam.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: on ? 2 : 1 }] });
+    $('zoom').setAttribute('aria-pressed', on); store.set('zoom', on);
+  } catch (e) {}
+}
+
+/** 只取取景框那一塊，解析度高又省時間；每 4 格看一次全畫面。 */
+function grab() {
+  const vw = video.videoWidth, vh = video.videoHeight, W = finder.clientWidth, H = finder.clientHeight;
+  if (!vw || !W) return false;
+  const k = Math.max(W / vw, H / vh), full = ++frame % 4 === 0;
+  const gw = full ? W : Math.min(W * .82, 420) * 1.12, gh = full ? H : gw / 1.9;
+  const w = Math.min(vw, gw / k), h = Math.min(vh, gh / k);
+  const x = (vw - w) / 2, y = Math.max(0, Math.min(vh - h, full ? (vh - h) / 2 : vh / 2 - H * .04 / k - h / 2));
+  const s = Math.min(1, 1100 / w);
+  cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+  cx.drawImage(video, x, y, w, h, 0, 0, cv.width, cv.height);
+  return true;
+}
+async function scanLoop() {
+  const me = ++cam.loop;
+  while (cam.on && me === cam.loop) {
+    if (!$('dlg').open && !document.hidden && grab()) {
+      let jan = '';
+      try { jan = native ? await viaNative(cv) : await viaZX(cv, frame % 3 === 0); }
+      catch (e) { $('coverText').textContent = '解碼元件載入失敗，請檢查網路'; await sleep(1500); }
+      if (jan && !$('dlg').open && cam.on) onFrame(jan);
+    }
+    await sleep(35);
+  }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function onFrame(jan) {
+  const now = Date.now();
+  if (jan === seen.jan && now - seen.at < 1300) {
+    seen.at = now;
+    if (now - seen.since > 1800) holdHint(true); // 同一盒一直停在鏡頭前：告訴使用者怎麼再加一件
+    return;
+  }
+  holdHint(false);
+  if (jan !== candidate) { candidate = jan; return; } // 連續兩格相同才算數
+  candidate = ''; seen.jan = jan; seen.at = seen.since = now;
+  finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
+  beep(true);
+  onScan(jan, S.autoPhoto ? shrink(video, video.videoWidth, video.videoHeight) : null);
+}
+
+let hintTimer;
+function holdHint(on) {
+  $('hold').hidden = !on;
+  clearTimeout(hintTimer);
+  if (on) hintTimer = setTimeout(() => holdHint(false), 900);
+}
+
+async function readPhoto(file) {
+  toast('辨識中');
+  let jan = '', bmp;
+  try {
+    bmp = await createImageBitmap(file);
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    for (const size of [1600, 2600, 900]) {
+      const s = Math.min(1, size / Math.max(bmp.width, bmp.height));
+      c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      jan = (native && await viaNative(c)) || await viaZX(c, true);
+      if (jan) break;
+    }
+  } catch (e) { console.warn(e); }
+  if (jan) { hideToast(); beep(true); onScan(jan, S.autoPhoto && bmp ? shrink(bmp, bmp.width, bmp.height) : null); }
+  else { beep(false); toast('照片裡讀不到條碼，請靠近一點、避開反光', { label: '重拍', fn: () => $('file').click() }, true); }
+}
+
+/* ═════════ 掃到之後 ═════════ */
+function preset() {
+  const p = S.preset || {};
+  return { cond: S.settings.conds.includes(p.cond) ? p.cond : S.settings.conds[0], loc: p.loc || '', cost: p.cost == null ? '' : p.cost, price: p.price == null ? '' : p.price };
+}
+function onScan(jan, photo) {
+  lookup(jan, false, S.mode !== 'fast');
+  if (S.mode !== 'fast') openItem(null, jan, photo);
+  else if (styles(jan).length) openPick(jan, photo); // 這個條碼有分款，先問是哪一款才不會混在一起
+  else fastAdd(jan, photo, '');
+}
+function openPick(jan, photo) {
+  const p = S.products[jan] || {}, left = s => sum(S.items.filter(x => x.jan === jan && x.style === s), x => x.left);
+  const b = (s, label) => `<button type="button" class="btn" data-act="pick" data-v="${esc(s)}"><span>${esc(label)}</span><small>在庫 ${left(s)}</small></button>`;
+  show({ kind: 'pick', jan, photo }, `${head('這件是哪一款？')}<div class="db">
+    <div class="prod">${thumb(jan, true)}<div><div class="code"><span>${esc(jan)}</span></div><b>${esc(title(p) || '待補品名')}</b></div></div>
+    <div class="picks">${styles(jan).map(s => b(s, s)).join('')}${b('', '還不確定')}</div>
+    ${input('style', '其他款式', '', 'maxlength="60" placeholder="輸入新款式"')}
+    <p class="err" id="err" role="alert"></p></div><div class="df"><button class="btn red">加入新款式</button></div>`);
+}
+function pick(style) { const c = cur; close(); fastAdd(c.jan, c.photo, style); }
+function fastAdd(jan, photo, style) {
+  const p = preset();
+  const same = S.items.filter(x => x.jan === jan && x.style === style && x.at >= midnight() && x.cond === p.cond && (x.loc || '') === p.loc && x.cost === p.cost && x.price === p.price && !x.miss && !x.note && !x.sold).pop();
+  let id, undo;
+  if (same) {
+    id = same.id;
+    commit({ t: 'edit', id, d: { qty: same.qty + 1 } });
+    undo = () => { const it = item(id); if (it && it.qty > 1) commit({ t: 'edit', id, d: { qty: it.qty - 1 } }); };
+  } else {
+    id = uid('A');
+    commit({ t: 'add', id, d: Object.assign({ jan, style, qty: 1, at: Date.now() }, p) });
+    undo = () => commit({ t: 'del', id });
+    if (photo) queuePhoto(id, photo);
+  }
+  renderAll();
+  const it = item(id);
+  toast((title(it) ? fullName(it) : jan + (style ? '（' + style + '）' : '')) + '，共 ' + it.qty + ' 件', { label: '復原', fn: () => { undo(); renderAll(); } });
+}
+
+/* ═════════ 表單 ═════════ */
+const dlg = $('dlg'), form = $('form');
+let cur = null; // 目前開著的表單
+
+function chips(name, type, list, on, cls) {
+  const vals = [].concat(on || []);
+  const all = list.concat(vals.filter(v => v && !list.includes(v)));
+  return '<div class="chips">' + all.map(v => `<label class="${cls || ''}"><input type="${type}" name="${name}" value="${esc(v)}" ${vals.includes(v) ? 'checked' : ''}><span>${esc(v || '不指定')}</span></label>`).join('') + '</div>';
+}
+const set = (label, inner) => `<fieldset><legend>${label}</legend>${inner}</fieldset>`;
+const input = (name, label, v, extra) => `<div class="f"><label for="f_${name}">${label}</label><input class="field" id="f_${name}" name="${name}" value="${esc(v)}" autocomplete="off" ${extra || ''}></div>`;
+const stepper = (v, label) => `<div class="f"><label for="f_qty">${label}</label><div class="stepper"><button type="button" data-act="step" data-v="-1" aria-label="減一">−</button><input id="f_qty" name="qty" inputmode="numeric" value="${v}" autocomplete="off"><button type="button" data-act="step" data-v="1" aria-label="加一">＋</button></div></div>`;
+const thumb = (jan, now) => { const u = (S.products[jan] || {}).img; return `<div class="thumb">${u ? `<img src="${esc(u)}" alt="" ${now ? '' : 'loading="lazy"'} referrerpolicy="no-referrer">` : BOX}</div>`; };
+const head = t => `<div class="dh"><h2 tabindex="-1" autofocus>${esc(t)}</h2>${X}</div>`;
+
+function show(c, html) {
+  cur = c; form.innerHTML = html;
+  if (!dlg.open) dlg.showModal();
+  const b = form.querySelector('.db'); if (b) b.scrollTop = 0;
+}
+function close() { if (dlg.open) dlg.close(); }
+dlg.addEventListener('close', () => {
+  if (!cur || dlg.open) return; // 關閉事件會晚一步到，這時可能已經開了下一張表單
+  if ((cur.kind === 'item' && !cur.id) || cur.kind === 'pick') seen.at = seen.since = Date.now(); // 剛存好的那盒還在鏡頭前，不要馬上又跳出來
+  cur = null;
+});
+dlg.addEventListener('click', e => { if (e.target === dlg && (!cur || !cur.lock)) close(); });
+dlg.addEventListener('cancel', e => { if (cur && cur.lock) e.preventDefault(); });
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.parentNode.innerHTML = BOX; }, true);
+
+function openItem(id, jan, photo) {
+  const isNew = !id, it = id ? item(id) : Object.assign({ jan: jan || '', style: '', qty: 1, miss: '', note: '' }, preset());
+  if (!it) return;
+  const p = S.products[it.jan] || {};
+  const name = isNew ? p.zh || '' : it.zh;
+  const have = isNew && it.jan ? sum(S.items.filter(x => x.jan === it.jan), x => x.left) : 0;
+  const more = `<div class="grid">${set('位置', chips('loc', 'radio', [''].concat(S.settings.locs), it.loc || ''))}
+    <div class="two">${input('cost', '單件成本', it.cost, 'inputmode="decimal"')}${input('price', '我的開價', it.price, 'inputmode="decimal"')}</div>
+    </div>`;
+  const src = isNew ? p : it;
+  const facts = `<div class="grid"><div class="two">${input('release', '發售時間', src.release || '', 'placeholder="例：2018-10-27"')}${input('msrp', '建議售價（台幣）', src.msrp == null ? '' : src.msrp, 'inputmode="decimal"')}</div><p class="hint" id="pRate" style="margin-top:-12px"></p>
+    <div class="f">${input('used', '台灣二手價' + (it.style ? '（這一款）' : ''), src.used == null ? '' : src.used, 'inputmode="decimal"')}<p class="hint" id="pBasis"></p></div>
+    ${input('name', '日文品名', src.name || '')}${input('model', '品番', src.model || '')}</div>`;
+  const hist = isNew ? [] : salesOf(id).sort((a, b) => b.at - a.at);
+  show({ kind: 'item', id, jan: it.jan, name, touched: {}, photos: photo ? [photo] : [], check: !isNew && !it.ok }, `
+    ${head(isNew ? '建檔' : it.ok ? '編輯庫存' : '核對庫存')}
+    <div class="db">
+      <div class="prod">
+        <div id="pThumb">${thumb(it.jan)}</div>
+        <div>
+          <div class="code"><span>${esc(it.jan || '無條碼')}</span>${have ? `<b>在庫已有 ${have} 件</b>` : ''}</div>
+          <div id="pAuto" aria-live="polite" hidden></div>
+          <textarea class="field" id="f_zh" name="zh" rows="2" aria-label="中文名字" placeholder="中文名字">${esc(name)}</textarea>
+          <p class="hint" id="pHint"></p>
+        </div>
+      </div>
+      ${isNew ? '' : facts}
+      <div class="f"><label for="f_style">款式</label>${styles(it.jan).length ? chips('styleChip', 'radio', styles(it.jan), it.style) : ''}<input class="field" id="f_style" name="style" value="${esc(it.style)}" maxlength="60" autocomplete="off" placeholder="盲盒、不同版本才填，例：隱藏款"></div>
+      ${stepper(it.qty, '數量')}
+      ${set('狀態', chips('cond', 'radio', S.settings.conds, it.cond))}
+      ${set('缺件／問題', chips('miss', 'checkbox', S.settings.misses, (it.miss || '').split('、').filter(Boolean), 'miss'))}
+      <div class="f"><label for="f_note">備註</label><input class="field" id="f_note" name="note" value="${esc(it.note)}" autocomplete="off" placeholder="例如：少右手握拳、盒角壓傷"></div>
+      <div class="f"><div class="l">實物照</div><div id="snap"></div><div class="photos" id="photos"></div></div>
+      <div id="pAlts" class="alts"></div>
+      ${isNew ? `<details><summary>位置、成本、開價</summary>${more}</details><details id="pFacts"><summary>發售時間、建議售價、二手價</summary>${facts}</details>` : more}
+      ${hist.length ? `<div><div class="l" style="font-weight:650;font-size:14px;margin-bottom:6px">銷售紀錄</div><ul>${hist.map(s => `<li class="alts"><button type="button" data-act="editSale" data-id="${s.id}">${day(s.at)}　${s.qty} 件　<b>${money(s.amount)}</b>　${esc(s.channel)}</button></li>`).join('')}</ul></div>` : ''}
+      <p class="err" id="err" role="alert"></p>
+    </div>
+    <div class="df">${isNew ? '' : '<button type="button" class="btn danger" data-act="delItem">刪除</button>'}
+      ${!isNew && !it.ok ? '<button type="button" class="btn" data-act="saveOnly">儲存</button>' : ''}<button class="btn red">${!isNew ? (it.ok ? '儲存' : '確認，下一筆') : cam.photo ? '儲存，拍下一件' : cam.on ? '儲存，掃下一件' : '儲存'}</button></div>`);
+  onProduct(it.jan);
+  drawPhotos();
+}
+
+function drawPhotos() {
+  if (!cur || cur.kind !== 'item') return;
+  const it = cur.id ? item(cur.id) : null, saved = it ? photoIds(it) : [], wait = it ? shots.filter(s => s.id === it.id) : [];
+  $('photos').innerHTML = saved.map(f => `<div class="ph"><a href="https://drive.google.com/file/d/${f}/view" target="_blank" rel="noopener" id="ph_${f}">${photoCache[f] ? `<img src="${photoCache[f]}" alt="實物照">` : '載入中'}</a><button type="button" data-act="rmSaved" data-v="${f}" aria-label="刪除照片">✕</button></div>`).join('')
+    + wait.map(s => `<div class="ph"><img src="${s.data}" alt="上傳中的實物照"></div>`).join('')
+    + cur.photos.map((p, i) => `<div class="ph"><img src="${p.data}" alt="新拍的實物照"><button type="button" data-act="rmNew" data-v="${i}" aria-label="移除照片">✕</button></div>`).join('')
+    + '<button type="button" class="add" data-act="snap">＋ 拍照</button>';
+  saved.filter(f => !photoCache[f]).forEach(f => call('photoGet', { id: it.id, file: f })
+    .then(b => { photoCache[f] = 'data:image/jpeg;base64,' + b; const a = $('ph_' + f); if (a) a.innerHTML = `<img src="${photoCache[f]}" alt="實物照">`; })
+    .catch(() => { const a = $('ph_' + f); if (a) a.textContent = '開啟照片'; }));
+}
+/** 相機開著就直接在表單裡拍，不必切到系統相機。 */
+function openSnap() {
+  if (!cam.on) return $('shot').click();
+  $('snap').innerHTML = '<div class="snap"><video playsinline muted autoplay></video><div><button type="button" class="btn red" data-act="shutter">拍一張</button><button type="button" class="btn" data-act="snapDone">完成</button></div></div>';
+  const v = $('snap').querySelector('video'); v.srcObject = cam.stream; v.play().catch(() => {});
+  $('snap').scrollIntoView({ block: 'center' });
+}
+
+/** 剛掃到的商品：搜尋中 → 直接顯示查到的資料；真的查不到才請使用者輸入。 */
+function drawAuto(jan, p) {
+  const box = $('pAuto'), ta = $('f_zh'), hint = $('pHint');
+  if (cur.id || !jan || cur.manual) { box.hidden = true; ta.hidden = hint.hidden = false; return; }
+  const name = ta.value || p.zh || p.name, busy = !!looking[jan], style = $('f_style').value.trim(), used = style ? $('f_used').value : p.used;
+  const web = `<a href="https://www.google.com/search?q=${jan}" target="_blank" rel="noopener">用 Google 找</a>`;
+  const again = '<button type="button" class="alt-link" data-act="relook">再搜尋一次</button>';
+  const fact = (k, v, wait) => `<div><dt>${k}</dt><dd>${v ? esc(v) : wait ? '<i class="sk"></i>' : '–'}</dd></div>`;
+  box.hidden = false; hint.hidden = true;
+  ta.hidden = busy || !!name || !!failed[jan];
+  if (busy) box.innerHTML = '<p class="found">自動搜尋中</p><i class="sk"></i><i class="sk half"></i><p class="hint">可以先選下面的狀態，資料會自己填上</p>';
+  else if (name) box.innerHTML = `<p class="found">${esc(name)}</p><dl class="auto">${fact('發售', p.release)}${fact('建議售價', p.msrp && money(p.msrp))}${fact('二手價', used && money(used), !style && pricing[jan])}</dl>
+    <button type="button" class="alt-link" data-act="editName">修改資料</button>　${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">官方頁面</a>` : web}`;
+  else if (failed[jan]) box.innerHTML = `<p class="found">搜尋沒有成功</p><p class="hint">${esc(failed[jan])}</p>${again}　<button type="button" class="alt-link" data-act="diag">檢查原因</button>　<button type="button" class="alt-link" data-act="editName">自己輸入</button>`;
+  else {
+    const raw = missed[jan] || [], noAuth = raw.find(x => /permission|authoriz|權限|授權/i.test(x));
+    const errs = noAuth ? [explain(noAuth)] : raw; // 沒授權時每個來源都會失敗，講一次就好
+    box.innerHTML = `<p class="found">${errs.length ? '資料網站沒有回應' : '這個條碼查不到'}</p><p class="hint">${errs.length ? esc(errs.join('；')) + '<br>' : ''}可以先存檔，之後再補名字。</p>${again}　${errs.length ? '<button type="button" class="alt-link" data-act="diag">檢查原因</button>　' : ''}${web}`;
+  }
+}
+
+/** 品名查到時補進開著的表單；使用者已經動手改過就不覆蓋。 */
+function onProduct(jan) {
+  if (!cur || cur.kind !== 'item' || cur.jan !== jan) return;
+  const p = S.products[jan] || {}, ta = $('f_name'), hint = $('pHint');
+  const style = $('f_style').value.trim();
+  PF.forEach(k => { const el = $('f_' + k); if (el && !cur.touched[k] && p[k] && !(k === 'used' && style)) el.value = p[k]; });
+  if (jan && !cur.touched.used) { const u = usedFor(jan, style, cur.id ? item(cur.id) : null); $('f_used').value = u == null ? '' : u; }
+  form.querySelector('label[for=f_used]').textContent = '台灣二手價' + (style ? '（這一款）' : '');
+  const ruten = p.zh ? ' <a href="https://www.ruten.com.tw/find/?q=' + encodeURIComponent((p.zh + ' ' + style).trim()) + '" target="_blank" rel="noopener">看露天</a>' : '';
+  $('pRate').textContent = p.jpy ? '建議售價由日本定價 ¥' + Number(p.jpy).toLocaleString('en-US') + ' 依匯率換算，不是台灣公告價' : '';
+  $('pRate').hidden = !p.jpy;
+  $('pBasis').innerHTML = style && jan ? '有分款的要自己填，同款會一起更新。' + ruten : pricing[jan] ? '正在查露天行情' : esc(p.basis || '') + (p.zh ? ruten + '　<button type="button" class="alt-link" data-act="reprice">重新查</button>' : '');
+  $('pThumb').innerHTML = thumb(jan, true);
+  hint.innerHTML = !jan ? '' : looking[jan] ? '正在查品名，可以先填下面'
+    : p.name ? esc(p.name) + '<br>' + [p.release && esc(p.release) + ' 發售', p.msrp && '建議 ' + money(p.msrp), !style && p.used && '二手約 ' + money(p.used)].filter(Boolean).join('，') + (p.url ? '<br><a href="' + esc(p.url) + '" target="_blank" rel="noopener">官方頁面</a>　' : p.release || p.msrp || p.used ? '<br>' : '') + '<a href="https://www.google.com/search?q=' + jan + '" target="_blank" rel="noopener">搜尋這個條碼</a>'
+    : '查不到品名，可以先存，之後再補。<a href="https://www.google.com/search?q=' + jan + '" target="_blank" rel="noopener">搜尋這個條碼</a>';
+  drawAuto(jan, p);
+  const alts = (S.alts[jan] || []).filter(n => n !== ta.value);
+  $('pAlts').hidden = !alts.length;
+  $('pAlts').innerHTML = alts.length ? '<details><summary>換一個日文品名</summary>' + alts.map(n => `<button type="button" data-act="alt">${esc(n)}</button>`).join('') + '</details>' : '';
+}
+
+function readForm() {
+  const f = new FormData(form), d = {};
+  ['zh', 'style', 'name', 'model', 'release', 'cond', 'note', 'loc', 'channel'].forEach(k => { if (f.has(k)) d[k] = String(f.get(k)).trim(); });
+  ['cost', 'price', 'amount', 'msrp', 'used'].forEach(k => { if (f.has(k)) d[k] = numOr(f.get(k)); });
+  if (f.has('qty')) d.qty = Math.max(1, Math.min(9999, parseInt(f.get('qty'), 10) || 1));
+  if (cur.kind === 'item') d.miss = f.getAll('miss').join('、');
+  return d;
+}
+
+function saveItem(only) {
+  const d = readForm(), jan = cur.jan, id = cur.id, p = S.products[jan] || {};
+  if (!jan && !d.zh) return fail('沒有條碼的商品要輸入名字', 'f_zh');
+  if (id && d.qty < item(id).sold) return fail('已經賣出 ' + item(id).sold + ' 件，數量不能更少', 'f_qty');
+  const fix = {};
+  if (jan) PF.forEach(k => {
+    if (k === 'used' && d.style) { if (!cur.touched.used) delete d.used; return; } // 分款的二手價存在庫存，不動到條碼共用的價錢
+    if (cur.touched[k] && d[k] !== (p[k] == null ? '' : p[k])) fix[k] = d[k];
+    delete d[k];
+  });
+  const check = cur.check && !only, key = id || uid('A'), photos = cur.photos;
+  if (check) d.ok = '是';
+  if (id) commit({ t: 'edit', id, d });
+  else commit({ t: 'add', id: key, d: Object.assign({ jan, at: Date.now() }, d) });
+  photos.forEach(p => queuePhoto(key, p));
+  if (Object.keys(fix).length) commit({ t: 'product', jan, d: fix });
+  const next = !id && cam.photo;
+  close(); renderAll();
+  if (check) {
+    const left = stockList().filter(x => !x.ok); // 照目前的篩選與排序接著核對
+    if (left.length) { setTimeout(() => openItem(left[0].id), 0); toast('已確認，還有 ' + left.length + ' 筆'); }
+    else toast('這一批全部確認完了');
+    return;
+  }
+  toast(id ? '已更新' : '已建檔 ' + d.qty + ' 件');
+  if (next) $('file').click();
+}
+function fail(msg, focus) { $('err').textContent = msg; if (focus) $(focus).focus(); }
+
+/* ── 售出 ── */
+const day = t => { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); };
+const opts = (n, v) => Array.from({ length: n }, (_, i) => `<option ${i + 1 === v ? 'selected' : ''}>${i + 1}</option>`).join('');
+
+function openSale(itemId, saleId) {
+  const s = saleId ? S.sales.find(x => x.id === saleId) : null, it = item(s ? s.item : itemId);
+  if (!s && !it) return;
+  const when = new Date(s ? s.at : Date.now());
+  const max = it ? it.left + (s ? s.qty : 0) : s.qty;
+  show({ kind: 'sale', item: it && it.id, sale: s && s.id, max, price: it ? it.price : '', typed: !!s, at: s ? s.at : Date.now() }, `
+    ${head(s ? '編輯銷售' : '售出')}
+    <div class="db">
+      <div class="prod"><div>${thumb((it || s).jan)}</div><div><b>${esc(it ? (title(it) ? fullName(it) : it.jan + (it.style ? '（' + it.style + '）' : '')) : s.name || s.jan)}</b>
+        <p class="hint">${it ? esc([it.cond, it.miss].filter(Boolean).join('，')) : '原庫存已刪除'}<br>可售 ${max} 件${it && it.price !== '' ? '，開價 ' + money(it.price) : ''}${it && it.cost !== '' ? '，成本 ' + money(it.cost) : ''}${it && it.used ? '，二手行情約 ' + money(it.used) : ''}</p></div></div>
+      ${stepper(s ? s.qty : 1, '售出數量')}
+      ${input('amount', '售出價（這次總共收多少）', s ? s.amount : it.price, 'inputmode="decimal" style="font:700 28px/1.2 var(--num)"')}
+      ${set('通路', chips('channel', 'radio', S.settings.channels, s ? s.channel : store.get('channel', S.settings.channels[0])))}
+      <fieldset><legend>售出時間</legend><div class="md"><select class="field" id="f_m" aria-label="月">${opts(12, when.getMonth() + 1)}</select><span>月</span><select class="field" id="f_d" aria-label="日">${opts(31, when.getDate())}</select><span>日</span></div></fieldset>
+      ${input('note', '備註', s ? s.note : '')}
+      <p class="err" id="err" role="alert"></p>
+    </div>
+    <div class="df">${s ? '<button type="button" class="btn danger" data-act="delSale">刪除</button>' : ''}<button class="btn red">${s ? '儲存' : '記錄售出'}</button></div>`);
+}
+function saveSale() {
+  const d = readForm(), m = +$('f_m').value, dd = +$('f_d').value, old = new Date(cur.at);
+  if (d.qty > cur.max) return fail('最多只能賣 ' + cur.max + ' 件', 'f_qty');
+  if (d.amount === '') return fail('請輸入售出價', 'f_amount');
+  d.at = cur.at;
+  if (m !== old.getMonth() + 1 || dd !== old.getDate()) {
+    let t = new Date(old.getFullYear(), m - 1, dd, 12);
+    if (t.getDate() !== dd) return fail(m + ' 月沒有 ' + dd + ' 日', 'f_d');
+    if (t > Date.now() + 864e5) t = new Date(old.getFullYear() - 1, m - 1, dd, 12); // 一月補記去年十二月賣的
+    d.at = t.getTime();
+  }
+  if (cur.sale) commit({ t: 'sellEdit', id: cur.sale, d });
+  else { commit({ t: 'sell', id: uid('S'), item: cur.item, d }); store.set('channel', d.channel); }
+  const was = cur.sale;
+  close(); renderAll(); toast(was ? '已更新銷售' : '已記錄售出 ' + money(d.amount));
+}
+
+/* ── 其他小表單 ── */
+function openPreset() {
+  const p = preset();
+  show({ kind: 'preset' }, `${head('每件預設')}<div class="db"><p class="hint" style="margin:0">接下來掃的每一件都會自動帶入。同一箱、同狀態的貨先設好再掃最快。</p>
+    ${set('狀態', chips('cond', 'radio', S.settings.conds, p.cond))}${set('位置', chips('loc', 'radio', [''].concat(S.settings.locs), p.loc))}
+    <div class="two">${input('cost', '單件成本', p.cost, 'inputmode="decimal"')}${input('price', '我的開價', p.price, 'inputmode="decimal"')}</div>
+    <label class="check"><input type="checkbox" id="f_auto" ${S.autoPhoto ? 'checked' : ''}><span>掃到條碼時，自動存下當時的畫面當照片</span></label></div>
+    <div class="df"><button class="btn red">套用</button></div>`);
+}
+function openManual() {
+  show({ kind: 'manual' }, `${head('手動輸入')}<div class="db">${input('jan', '條碼數字', '', 'inputmode="numeric" maxlength="17" placeholder="4573102550859" style="font:600 26px/1.2 var(--num);letter-spacing:.04em"')}
+    <p class="err" id="err" role="alert"></p></div><div class="df"><button type="button" class="btn" data-act="noCode">沒有條碼</button><button class="btn red">下一步</button></div>`);
+  $('f_jan').focus();
+}
+function askPin() {
+  show({ kind: 'pin', lock: true }, `<div class="dh"><h2>輸入通行碼</h2></div><div class="db">${input('pin', '向帳本擁有者索取', '', 'type="password" autocomplete="current-password"')}
+    <p class="err" id="err" role="alert">${S.pin ? '通行碼不正確' : ''}</p></div><div class="df"><button class="btn red">進入</button></div>`);
+}
+/* ── 放在外部網站時：填一次部署網址和通行碼 ── */
+function openLink() {
+  const first = !S.api, url = S.api || execUrl('script.google.com/s/' + (location.hash.match(/^#k=([\w-]+)$/) || [])[1] + '/exec');
+  show({ kind: 'link', lock: first }, `${first ? '<div class="dh"><h2>連到你的帳本</h2></div>' : head('連線設定')}<div class="db">
+    <div class="f">${input('api', 'Apps Script 網址', url, 'inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/…/exec"')}<p class="hint">就是你原本開帳本的那個網址，結尾是 /exec</p></div>
+    <div class="f">${input('pin', '通行碼', S.pin, 'type="password"')}<p class="hint">在試算表選單「SHF 帳本 → 設定通行碼」設的那一組</p></div>
+    <p class="err" id="err" role="alert"></p></div><div class="df"><button class="btn red" id="linkBtn">連線</button></div>`);
+}
+async function saveLink() {
+  const raw = $('f_api').value, api = execUrl(raw), pin = $('f_pin').value.trim(), b = $('linkBtn'), me = cur;
+  if (b.disabled) return;
+  if (!api) return fail(/\/dev\b/.test(raw) ? '這是測試用的網址。請改用結尾是 /exec 的網址' : '網址不正確，開頭要是 https://script.google.com，結尾是 /exec', 'f_api');
+  if (!pin) return fail('請輸入通行碼', 'f_pin');
+  const old = [S.api, S.pin];
+  S.api = api; S.pin = pin; fail(''); b.disabled = true; b.textContent = '連線中';
+  try { await call('ver'); }
+  catch (e) {
+    [S.api, S.pin] = old;
+    if (cur !== me) return;
+    b.disabled = false; b.textContent = '連線';
+    return fail({ BAD_PIN: '通行碼不正確', NO_PIN: '試算表還沒設定通行碼。請到試算表選單「SHF 帳本 → 設定通行碼」設定後再試。', PIN_LOCKED: '通行碼錯誤次數過多，請 10 分鐘後再試。' }[e.message] || explain(e));
+  }
+  store.set('api', api); store.set('pin', pin);
+  history.replaceState(null, '', '#k=' + execId(api)); // 加到主畫面時，圖示會記得是哪個帳本
+  offline = false; retry = 0;
+  if (cur === me) close();
+  boot().then(sendPhotos);
+}
+function info(title, text) { show({ kind: 'info' }, `${head(title)}<div class="db"><p>${esc(text)}</p></div><div class="df"><button class="btn red">知道了</button></div>`); }
+
+/* ── 一鍵檢查：哪裡不通，一次看清楚 ── */
+async function openDiag() {
+  const me = { kind: 'diag' }, rows = [];
+  const draw = busy => {
+    if (cur !== me) return;
+    $('diagList').innerHTML = rows.map(r => `<li><b class="${r.ok ? 'good' : 'bad'}">${r.ok ? '正常' : '有問題'}</b><div>${esc(r.label)}<p class="hint">${esc(r.detail)}</p></div></li>`).join('')
+      + (busy ? `<li><i class="sk" style="width:48px"></i><div>${busy}</div></li>` : '');
+  };
+  show(me, `${head('檢查')}<div class="db"><ul class="diag" id="diagList"></ul></div><div class="df"><button type="button" class="btn" data-act="camHelp">相機權限教學</button>${inGas() ? '' : '<button type="button" class="btn" data-act="link">連線設定</button>'}<button class="btn red">關閉</button></div>`);
+  rows.push({ label: '手機網路', ok: navigator.onLine !== false, detail: navigator.onLine === false ? '目前離線' : '已連線' });
+  const st = await camState();
+  const shut = camBlocked();
+  rows.push({ label: '即時相機', ok: cam.on || (!shut && !cam.photo && st !== 'denied'), detail: cam.on ? '使用中'
+    : shut ? '被網頁外層的框架擋住，跟手機權限無關。請用「拍照掃描」'
+    : cam.photo || st === 'denied' ? '開不起來' + (cam.err ? '（' + cam.err + '）' : '') + '。請用「拍照掃描」，功能一樣'
+    : st === 'granted' ? '已允許' : '按「開始掃描」才能確認' });
+  draw('正在測試後端與各個資料網站，大約十幾秒');
+  try {
+    const list = await call('diag');
+    rows.push({ label: '後端程式', ok: true, detail: '已連上' }, ...list);
+  } catch (e) { rows.push({ label: '後端程式', ok: false, detail: explain(e) }); }
+  draw();
+}
+
+/* ── 相機權限：網頁不能直接打開手機的設定，只能帶著使用者做 ── */
+async function camState() {
+  try { return (await navigator.permissions.query({ name: 'camera' })).state; } catch (e) { return 'unknown'; }
+}
+function openCamHelp() {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const inApp = /Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(ua);
+  const steps = inApp ? ['你現在是在 LINE、FB 這類 App 裡面開的，這裡通常不能用相機。', ios ? '點右上角或右下角選單，選「用 Safari 開啟」。' : '點右上角選單，選「用 Chrome 開啟」。', '重新按「開始掃描」，跳出詢問時選「允許」。']
+    : ios && /CriOS/.test(ua) ? ['打開 iPhone 的「設定」App。', '找到「Chrome」（較新的系統在「App」裡面）。', '把「相機」打開。', '回到這個網頁重新整理，按「開始掃描」，選「允許」。']
+    : ios ? ['在 Safari 點網址列旁的頁面選單圖示，找到「網站設定」。', '把「相機」改成「允許」。', '找不到的話：打開「設定」App，進 Safari（較新的系統在「App」裡面），把「相機」改成「允許」。', '回到這個網頁重新整理，按「開始掃描」。']
+    : /Android/.test(ua) ? ['點網址列左邊的圖示，選「權限」。', '把「相機」改成「允許」。', '找不到的話：手機「設定 → 應用程式 → Chrome → 權限 → 相機」，選「允許」。', '回到這個網頁重新整理，按「開始掃描」。']
+    : ['點網址列左邊的圖示。', '把「相機」改成「允許」。', '重新整理網頁，按「開始掃描」。'];
+  show({ kind: 'info' }, `${head('打開相機權限')}<div class="db"><ol class="steps">${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="hint">手機不允許網頁直接跳進設定，所以要自己點。如果權限已經是允許、還是開不起來，多半不是手機設定的問題，直接用「拍照掃描」就好，一樣會自動搜尋。</p></div>
+    <div class="df"><button type="button" class="btn" data-act="camRetry">再試即時相機</button><button type="button" class="btn red" data-act="photoNow">拍照掃描</button></div>`);
+}
+
+form.addEventListener('submit', e => {
+  e.preventDefault();
+  if (!cur) return;
+  if (cur.kind === 'item') saveItem();
+  else if (cur.kind === 'sale') saveSale();
+  else if (cur.kind === 'link') saveLink();
+  else if (cur.kind === 'pick') { const s = $('f_style').value.trim(); if (!s) return fail('請輸入款式，或點上面的選項', 'f_style'); pick(s); }
+  else if (cur.kind === 'preset') { const d = readForm(); S.preset = d; store.set('preset', d); S.autoPhoto = $('f_auto').checked; store.set('autoPhoto', S.autoPhoto); close(); renderScan(); }
+  else if (cur.kind === 'manual') {
+    const jan = validJan($('f_jan').value);
+    if (!jan) return fail('條碼不正確，請核對數字', 'f_jan');
+    close(); onScan(jan);
+  } else if (cur.kind === 'pin') { S.pin = $('f_pin').value.trim(); store.set('pin', S.pin); close(); boot(); }
+  else close();
+});
+form.addEventListener('input', e => {
+  if (!cur) return;
+  if (cur.touched && PF.includes(e.target.name)) cur.touched[e.target.name] = true;
+  if (cur.kind === 'item' && e.target.name === 'styleChip') { $('f_style').value = e.target.value; onProduct(cur.jan); }
+  if (cur.kind === 'item' && e.target.name === 'style') {
+    form.querySelectorAll('[name=styleChip]').forEach(r => { r.checked = r.value === e.target.value.trim(); });
+    onProduct(cur.jan);
+  }
+  if (e.target.name === 'amount') cur.typed = true;
+  if (e.target.name === 'qty') syncAmount();
+  // 勾了「缺…」就自動把狀態切到「有缺件」
+  if (e.target.name === 'miss' && e.target.checked && e.target.value[0] === '缺') {
+    const r = [...form.querySelectorAll('[name=cond]')].find(x => x.value === '有缺件');
+    const now = form.querySelector('[name=cond]:checked');
+    if (r && (!now || now.value !== '零件用')) r.checked = true;
+  }
+});
+form.addEventListener('focusin', e => { if (e.target.name === 'qty' || e.target.name === 'amount') e.target.select(); });
+function syncAmount() {
+  if (cur.kind === 'sale' && !cur.typed && cur.price !== '') $('f_amount').value = cur.price * (parseInt($('f_qty').value, 10) || 1);
+}
+
+/* ═════════ 畫面 ═════════ */
+function tags(x) {
+  const bad = x.miss || /缺|零件/.test(x.cond);
+  return (x.style ? `<span class="sty">${esc(x.style)}</span>` : '') + `<span class="${bad ? 'bad' : 'good'}">${esc(x.cond)}${x.miss ? '：' + esc(x.miss) : ''}</span>` + (x.loc ? `<span>${esc(x.loc)}</span>` : '') + (x.note ? `<span>${esc(x.note)}</span>` : '')
+    + (photoIds(x).length || shots.some(s => s.id === x.id) ? `<span>照片 ${photoIds(x).length + shots.filter(s => s.id === x.id).length}</span>` : '');
+}
+const nameOf = x => title(x) ? `<button type="button" class="name">${esc(title(x))}</button>` : `<button type="button" class="name none">${looking[x.jan] ? '查詢品名中' : '待補品名'}</button>`;
+
+function renderScan() {
+  const p = preset(), t = midnight(), list = S.items.filter(x => x.at >= t).sort((a, b) => b.at - a.at);
+  $('presetText').textContent = [p.cond, p.loc, p.cost !== '' && '成本 ' + money(p.cost), p.price !== '' && '開價 ' + money(p.price)].filter(Boolean).join('，');
+  document.querySelectorAll('[data-act=mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === S.mode));
+  $('todayQty').textContent = sum(list, x => x.qty);
+  $('todayRows').textContent = list.length ? list.length + ' 筆' : '';
+  $('todayList').innerHTML = list.slice(0, 40).map(x => `<li class="row" data-act="edit" data-id="${x.id}">${thumb(x.jan)}<div>${nameOf(x)}<div class="meta">${tags(x)}</div></div><div class="count"><span class="num">${x.qty}</span><small>件</small></div></li>`).join('')
+    || `<li class="empty"><b>今天還沒有建檔</b>${S.mode === 'fast' ? '連續掃：一掃就存，同款再掃一次數量加一' : '逐件填：掃到後選狀態、缺件，再存檔'}</li>`;
+}
+
+const FILTERS = {
+  all: ['全部', () => true], check: ['待確認', x => !x.ok], left: ['在庫', x => x.left > 0], miss: ['缺件／問題', x => x.miss || /缺|零件/.test(x.cond)],
+  noname: ['待補品名', x => !title(x)], noprice: ['未開價', x => x.left > 0 && x.price === ''], gone: ['已售完', x => x.left <= 0]
+};
+function stockList() {
+  const words = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const sorts = { new: (a, b) => b.at - a.at, name: (a, b) => (title(a) || '\uffff').localeCompare(title(b) || '\uffff', 'zh-Hant'), left: (a, b) => b.left - a.left, price: (a, b) => (b.price || 0) - (a.price || 0), used: (a, b) => (b.used || 0) - (a.used || 0) };
+  return S.items.filter(FILTERS[S.filter][1]).filter(x => {
+    const hay = [x.zh, x.style, x.name, x.jan, x.model, x.release, x.cond, x.miss, x.note, x.loc].join(' ').toLowerCase();
+    return words.every(w => hay.includes(w));
+  }).sort(sorts[$('sort').value]);
+}
+function renderStock() {
+  const it = S.items, byId = {};
+  it.forEach(x => { byId[x.id] = x; });
+  const costed = S.sales.filter(s => byId[s.item] && byId[s.item].cost !== '');
+  const skipped = S.sales.length - costed.length, noCost = it.filter(x => x.left > 0 && x.cost === '').length;
+  const stat = (k, v, n) => `<div><dt>${k}</dt><dd>${v}${n ? `<small>${n}</small>` : ''}</dd></div>`;
+  $('stats').innerHTML = stat('在庫', sum(it, x => x.left).toLocaleString('en-US') + ' 件') + stat('在庫成本', money(sum(it, x => x.left * (x.cost || 0))), noCost && noCost + ' 筆未填成本')
+    + stat('總售出金額', money(sum(S.sales, s => s.amount)), sum(S.sales, s => s.qty) + ' 件') + stat('毛利', money(sum(costed, s => s.amount - s.qty * byId[s.item].cost)).replace('$-', '-$'), skipped && skipped + ' 筆未計（沒有成本）');
+  $('tabs').innerHTML = Object.keys(FILTERS).map(k => `<button type="button" data-act="filter" data-v="${k}" aria-pressed="${S.filter === k}">${FILTERS[k][0]} ${it.filter(FILTERS[k][1]).length}</button>`).join('');
+
+  const list = stockList();
+  $('stockList').innerHTML = list.slice(0, S.limit).map(x => `<li class="row stock-row ${x.left <= 0 ? 'gone' : ''}" data-act="edit" data-id="${x.id}">${thumb(x.jan)}
+    <div>${nameOf(x)}<div class="meta"><span class="num" style="font-size:15px">${esc(x.jan || '無條碼')}</span>${x.release ? `<span>${esc(x.release)} 發售</span>` : ''}${tags(x)}</div></div>
+    <div class="count"><span class="num">${x.left}</span><small>${x.sold ? '在庫／共 ' + x.qty : '在庫'}</small></div>
+    <div class="act"><dl class="px">${[['建議', x.msrp], ['二手', x.used], ['開價', x.price], ['售出', x.sold ? x.revenue : '']].map(([k, v]) => `<div${k === '售出' && v !== '' ? ' class="got"' : ''}><dt>${k}</dt><dd>${v === '' || v == null ? '–' : money(v)}</dd></div>`).join('')}</dl>
+    ${x.left > 0 ? `<button type="button" class="btn small" data-act="sell" data-id="${x.id}">售出</button>` : ''}</div></li>`).join('')
+    || `<li class="empty"><b>${it.length ? '沒有符合的商品' : '還沒有庫存'}</b>${it.length ? '換個關鍵字或篩選' : '到「掃描」建立第一件'}</li>`;
+  $('more').hidden = list.length <= S.limit;
+}
+
+function renderSales() {
+  const g = {}, byId = {};
+  S.items.forEach(x => { byId[x.id] = x; });
+  S.sales.slice().sort((a, b) => b.at - a.at).forEach(s => { const d = new Date(s.at), k = d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月'; (g[k] = g[k] || []).push(s); });
+  const all = S.sales.length ? `<div class="grand"><span>總售出金額</span><b>${money(sum(S.sales, s => s.amount))}</b><small>共 ${sum(S.sales, s => s.qty)} 件</small></div>` : '';
+  $('salesList').innerHTML = all + Object.keys(g).map(k => `<div class="month"><h2>${k}</h2><span>${sum(g[k], s => s.qty)} 件</span><b>${money(sum(g[k], s => s.amount))}</b></div><ul>${g[k].map(s => {
+    const it = byId[s.item], gain = it && it.cost !== '' ? s.amount - s.qty * it.cost : null;
+    return `<li class="row" data-act="editSale" data-id="${s.id}">${thumb(s.jan)}<div><button type="button" class="name">${esc(s.name || s.jan || '未命名')}</button><div class="meta"><span>${day(s.at)}</span><span>${s.qty} 件</span><span>${esc(s.channel)}</span>${s.note ? `<span>${esc(s.note)}</span>` : ''}</div></div><div class="count"><span class="num">${money(s.amount)}</span>${gain == null ? '' : `<small>毛利 ${money(gain).replace('$-', '-$')}</small>`}</div></li>`;
+  }).join('')}</ul>`).join('') + (S.sales.length ? '' : '<div class="empty"><b>還沒有銷售紀錄</b>在「庫存」按售出，填入售出價和日期</div>');
+}
+function renderAll() { ({ scan: renderScan, stock: renderStock, sales: renderSales })[S.view](); }
+
+function go(v) {
+  S.view = v;
+  ['scan', 'stock', 'sales'].forEach(k => { $(k).hidden = k !== v; });
+  document.querySelectorAll('nav button').forEach(b => b.dataset.v === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('title').textContent = { scan: '掃描建檔', stock: '庫存', sales: '銷售紀錄' }[v];
+  if (v !== 'scan' && cam.on) { stopCam(); cam.resume = true; }
+  if (v !== 'scan' && S.loaded && !S.queue.length && !offline) call('ver').then(n => { if (n !== S.ver && !dlg.open) boot(); }).catch(() => {});
+  if (v === 'scan' && cam.resume) { cam.resume = false; startCam(); }
+  renderAll();
+}
+
+let toastTimer;
+function toast(text, action, bad) {
+  const t = $('toast');
+  t.className = bad ? 'bad' : '';
+  t.innerHTML = `<span>${esc(text)}</span>` + (action ? `<button type="button">${esc(action.label)}</button>` : '');
+  if (action) t.lastChild.onclick = () => { hideToast(); action.fn(); };
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, bad ? 7000 : action ? 5000 : 1800);
+}
+function hideToast() { $('toast').hidden = true; }
+
+/* ═════════ 操作 ═════════ */
+function confirmTwice(b, fn, ask, back) {
+  if (b.dataset.sure) return fn();
+  b.dataset.sure = 1; b.textContent = ask || '確定刪除？';
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = back || '刪除'; } }, 3500);
+}
+const ACT = {
+  nav: b => go(b.dataset.v),
+  start: () => cam.photo ? $('file').click() : startCam(), photo: () => $('file').click(), manual: openManual, preset: openPreset, close,
+  refresh: () => { retry = 0; offline = false; boot().then(sendPhotos); },
+  saveOnly: () => saveItem(true),
+  snap: openSnap, snapDone: () => { $('snap').innerHTML = ''; },
+  shutter: () => { const v = $('snap').querySelector('video'); if (!v.videoWidth) return; cur.photos.push(shrink(v, v.videoWidth, v.videoHeight)); beep(true); drawPhotos(); },
+  rmNew: b => { cur.photos.splice(Number(b.dataset.v), 1); drawPhotos(); },
+  rmSaved: b => confirmTwice(b, () => {
+    const it = item(cur.id);
+    b.disabled = true;
+    call('photoDel', { id: it.id, file: b.dataset.v }).then(r => { it.photos = r.photos; if (r.ver === S.ver + 1) S.ver = r.ver; drawPhotos(); renderAll(); }).catch(() => toast('照片沒刪成功，請再試一次', null, true));
+  }, '刪除？', '✕'),
+  mode: b => { S.mode = b.dataset.v; store.set('mode', S.mode); renderScan(); },
+  torch: async b => { const on = b.getAttribute('aria-pressed') !== 'true'; try { await cam.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); b.setAttribute('aria-pressed', on); } catch (e) {} },
+  zoom: b => setZoom(b.getAttribute('aria-pressed') !== 'true'),
+  edit: b => openItem(b.dataset.id), sell: b => openSale(b.dataset.id), editSale: b => openSale(null, b.dataset.id),
+  filter: b => { S.filter = b.dataset.v; S.limit = 80; renderStock(); },
+  more: () => { S.limit += 120; renderStock(); },
+  step: b => { const i = $('f_qty'), max = cur.kind === 'sale' ? cur.max : 9999; i.value = Math.max(1, Math.min(max, (parseInt(i.value, 10) || 1) + Number(b.dataset.v))); syncAmount(); },
+  alt: b => { $('f_name').value = b.textContent; cur.touched.name = true; toast('日文品名已更換'); },
+  diag: openDiag, camHelp: openCamHelp, link: openLink,
+  camRetry: () => { close(); if (S.view !== 'scan') go('scan'); startCam(); },
+  photoNow: () => { close(); $('file').click(); },
+  editName: () => { cur.manual = true; if ($('pFacts')) $('pFacts').open = true; onProduct(cur.jan); $('f_zh').focus(); },
+  relook: () => { const j = cur.jan; lookup(j, true, true); onProduct(j); },
+  reprice: () => { const j = cur.jan; findPrice(j, true); onProduct(j); },
+  pick: b => pick(b.dataset.v),
+  noCode: () => { close(); setTimeout(() => { openItem(null, ''); $('f_zh').focus(); }, 0); },
+  delItem: b => {
+    const id = cur.id;
+    if (salesOf(id).length) return fail('已有銷售紀錄，請先刪除銷售紀錄');
+    confirmTwice(b, () => { commit({ t: 'del', id }); close(); renderAll(); toast('已刪除'); });
+  },
+  delSale: b => { const id = cur.sale; confirmTwice(b, () => { commit({ t: 'unsell', id }); close(); renderAll(); toast('已刪除銷售，數量已加回在庫'); }); }
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b);
+});
+$('file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) readPhoto(f); });
+$('shot').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !cur || cur.kind !== 'item') return;
+  try { const b = await createImageBitmap(f); cur.photos.push(shrink(b, b.width, b.height)); drawPhotos(); } catch (x) { toast('這張照片讀不進來，請再拍一次', null, true); }
+});
+let qTimer;
+$('q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => { S.limit = 80; renderStock(); }, 120); });
+$('sort').addEventListener('change', renderStock);
+window.addEventListener('online', () => { resume(); if (cur && cur.kind === 'item' && failed[cur.jan]) { lookup(cur.jan, false, true); onProduct(cur.jan); } });
+window.addEventListener('beforeunload', e => { if (S.queue.length || shots.length) { flush(); e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (S.queue.length) flush(); else sendPhotos();
+  if (cam.on && cam.stream.getVideoTracks()[0].readyState === 'ended') { stopCam(); startCam(); } // 切回來時相機被系統關掉
+});
+
+/* ═════════ 啟動 ═════════ */
+const cache = store.get('cache', null);
+if (cache) setData(cache);
+cam.photo = camBlocked() || store.get('photoMode', false);
+drawCover();
+if (cam.photo) watchPermission();
+initDecoder();
+go('scan');
+boot().then(loadShots);
 })();
 </script>
 </body>
