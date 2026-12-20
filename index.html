@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>即時相機測試</title>
+<style>
+:root { color-scheme: light; --ink: #17191d; --mute: #59606a; --line: #cdd2d8; --steel: #e8eaed; --paper: #fff; --red: #d2261a; --ok: #0b7148; }
+* { box-sizing: border-box; margin: 0; }
+body { font: 16px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; color: var(--ink); background: var(--steel); min-height: 100dvh; display: flex; flex-direction: column; }
+header { background: var(--paper); padding: calc(14px + env(safe-area-inset-top)) 16px 14px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 18px; }
+.view { position: relative; background: #111315; height: 46dvh; min-height: 280px; overflow: hidden; }
+video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.frame { position: absolute; left: 9%; right: 9%; top: 50%; height: 34%; transform: translateY(-50%); border: 3px solid #fff; border-radius: 5px; pointer-events: none; }
+.frame.hit { border-color: #35c98a; }
+.cover { position: absolute; inset: 0; background: #111315; color: #d5d9de; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
+[hidden] { display: none !important; }
+button { font: 700 17px/1 inherit; font-family: inherit; min-height: 56px; min-width: 210px; padding: 0 24px; color: #fff; background: var(--red); border: 0; border-radius: 5px; }
+button:disabled { opacity: .6; }
+button:focus-visible { outline: 3px solid #79aef5; outline-offset: 3px; }
+main { background: var(--paper); flex: 1; padding: 4px 16px calc(24px + env(safe-area-inset-bottom)); }
+dl > div { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+dt { color: var(--mute); } dd { overflow-wrap: anywhere; font-weight: 600; }
+.good { color: var(--ok); } .bad { color: var(--red); }
+#code { font-size: 24px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+p.note { color: var(--mute); font-size: 14px; padding-top: 14px; }
+</style>
+</head>
+<body>
+<header><h1>即時相機測試</h1></header>
+<div class="view">
+  <video id="video" playsinline muted></video>
+  <div class="frame" id="frame"></div>
+  <div class="cover" id="cover"><p id="msg">按下按鈕，跳出詢問時選「允許」</p><button type="button" id="start">開啟相機</button></div>
+</div>
+<main>
+  <dl aria-live="polite">
+    <div><dt>相機</dt><dd id="cam">還沒開啟</dd></div>
+    <div><dt>讀到的條碼</dt><dd id="code">–</dd></div>
+    <div><dt>讀取次數</dt><dd id="count">0</dd></div>
+  </dl>
+  <p class="note">這一頁只測試相機，不會存檔，畫面也不會傳出去。</p>
+</main>
+<script>
+(function () {
+'use strict';
+const $ = id => document.getElementById(id);
+const ZX = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/';
+const video = $('video'), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+let ready = null, stream = null, loop = 0, last = '', lastAt = 0, n = 0;
+
+function load() {
+  return ready || (ready = new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = ZX + 'iife/reader/index.js'; s.crossOrigin = 'anonymous';
+    s.integrity = 'sha384-4bgR7L4gLLFj4JAqkIitb1UdvY6YljSWi2e40joYsNNWINRFTKQuWvMBMVIeFOgh';
+    s.onload = ok; s.onerror = () => no(new Error('load'));
+    document.head.appendChild(s);
+  }).then(() => ZXingWASM.prepareZXingModule({ overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? ZX + 'reader/' + p : pre + p }, fireImmediately: true }))
+    .catch(e => { ready = null; throw e; }));
+}
+function say(id, text, cls) { $(id).textContent = text; $(id).className = cls || ''; }
+
+async function start() {
+  $('start').disabled = true; $('msg').textContent = '正在開啟相機';
+  try {
+    if (!navigator.mediaDevices) throw new Error('這個瀏覽器不支援即時相機');
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    video.srcObject = stream; await video.play().catch(() => {});
+    $('cover').hidden = true;
+    say('cam', '正常，可以使用', 'good');
+    scan(++loop);
+  } catch (e) {
+    say('cam', '開不起來（' + (e.name || 'Error') + '：' + (e.message || '') + '）', 'bad');
+    $('msg').textContent = '相機沒有開啟。請截圖這個畫面。'; $('start').textContent = '再試一次';
+  }
+  $('start').disabled = false;
+}
+async function scan(me) {
+  let k = 0;
+  while (me === loop && stream) {
+    const w = video.videoWidth, h = video.videoHeight;
+    if (w && !document.hidden) {
+      const s = Math.min(1, 1280 / Math.max(w, h));
+      cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+      cx.drawImage(video, 0, 0, cv.width, cv.height);
+      try {
+        await load();
+        const r = await ZXingWASM.readBarcodes(cx.getImageData(0, 0, cv.width, cv.height), { formats: ['EAN13', 'EAN8', 'UPCA'], tryHarder: ++k % 3 === 0, maxNumberOfSymbols: 1 });
+        if (r[0] && r[0].text) hit(r[0].text);
+      } catch (e) { say('code', '解碼元件載入失敗，請檢查網路', 'bad'); await new Promise(r => setTimeout(r, 1500)); }
+    }
+    await new Promise(r => setTimeout(r, 40));
+  }
+}
+function hit(code) {
+  const now = Date.now();
+  if (code !== last || now - lastAt > 1300) { say('code', code, 'good'); $('count').textContent = ++n; $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 450); }
+  last = code; lastAt = now;
+}
+$('start').addEventListener('click', start);
+document.addEventListener('visibilitychange', () => { // 切回來時相機可能已被系統關掉
+  if (!document.hidden && stream && stream.getVideoTracks()[0].readyState === 'ended') { loop++; stream = null; $('cover').hidden = false; start(); }
+});
+load().catch(() => {});
+})();
+</script>
+</body>
+</html>
