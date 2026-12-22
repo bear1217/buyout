@@ -203,13 +203,22 @@ details[open] summary::before { content: "－"; }
 .err:empty { display: none; }
 
 .photos { display: flex; flex-wrap: wrap; gap: 8px; }
-.photos .ph { position: relative; width: 84px; height: 84px; border-radius: var(--r); overflow: hidden; background: var(--steel); display: grid; place-items: center; font-size: 12px; color: var(--mute); }
-.photos .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photos .ph { position: relative; width: 84px; height: 112px; border-radius: var(--r); overflow: hidden; background: var(--steel); display: grid; place-items: center; font-size: 12px; color: var(--mute); }
+.photos .ph a { display: grid; place-items: center; width: 100%; height: 112px; }
+.photos .ph img { width: 100%; height: 112px; object-fit: contain; display: block; } /* 整張都看得到，不裁切 */
 .photos .ph button { position: absolute; right: 0; top: 0; min-width: 34px; height: 34px; padding: 0 8px; background: rgba(16,18,21,.82); color: #fff; font-size: 13px; }
-.photos .add { width: 84px; height: 84px; border: 1px dashed #7d858f; border-radius: var(--r); font-size: 14px; font-weight: 600; }
-.snap { position: relative; margin-bottom: 8px; background: #101215; border-radius: var(--r); overflow: hidden; }
-.snap video { width: 100%; height: 46dvh; object-fit: cover; display: block; }
-.snap div { position: absolute; inset: auto 0 10px; display: flex; justify-content: center; gap: 8px; }
+.photos .add { width: 84px; height: 112px; border: 1px dashed #7d858f; border-radius: var(--r); font-size: 14px; font-weight: 600; }
+.snap { width: min(100%, 45dvh); aspect-ratio: 3 / 4; margin: 0 auto 8px; background: #101215; border-radius: var(--r); overflow: hidden; }
+.snap video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.snapbar { display: flex; justify-content: center; gap: 8px; margin-bottom: 12px; }
+.find { display: grid; gap: 8px; }
+.find .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.hits { display: grid; gap: 6px; }
+.hits button { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; min-height: 76px; padding: 6px 12px 6px 6px; text-align: left; border: 1px solid var(--line); border-radius: var(--r); }
+.hits button:disabled { opacity: .5; }
+.hits .thumb { width: 64px; height: 64px; }
+.hits b { display: block; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.hits small { display: block; margin-top: 3px; font-size: 13px; color: var(--mute); }
 .check { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 15px; cursor: pointer; }
 .check input { width: 24px; height: 24px; accent-color: var(--ink); flex: none; }
 #toast { position: fixed; left: 12px; right: 12px; bottom: calc(var(--nav) + 12px); z-index: 10; max-width: 520px; margin: auto; display: flex; align-items: center; gap: 12px; background: var(--ink); color: #fff; padding: 8px 8px 8px 16px; border-radius: var(--r); min-height: 54px; border: 1px solid #454a52; }
@@ -336,7 +345,7 @@ const DEFAULTS = {
   misses: ['缺手型', '缺頭雕', '缺特效件', '缺武器', '缺支架', '缺說明書', '盒損', '關節鬆', '掉漆'],
   channels: ['現場', '其他'], locs: []
 };
-const VERSION = 5; // 要和 Code.gs 相同
+const VERSION = 6; // 要和 Code.gs 相同
 const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
@@ -520,6 +529,10 @@ async function sendPhotos() {
   while (shots.length && !S.queue.length) { // 先等建檔資料上傳完
     const s = shots[0];
     try {
+      if (photoBytes(s.data) > MAX_PHOTO) { // 舊版留在手機裡、還沒上傳的照片
+        const im = await readImage(await (await fetch(s.data)).blob());
+        s.data = shrink(im, im.naturalWidth, im.naturalHeight).data;
+      }
       const r = await call('photo', { id: s.id, pid: s.pid, data: s.data.split(',')[1] });
       if (r.ver === S.ver + 1) S.ver = r.ver;
       const it = item(s.id);
@@ -541,11 +554,31 @@ async function resume() {
 }
 const photoCache = {};
 const photoIds = it => (String(it.photos || '').match(/\/d\/[\w-]+/g) || []).map(s => s.slice(3));
-function shrink(src, w, h) {
-  const k = Math.min(1, 1440 / Math.max(w, h)), c = document.createElement('canvas');
-  c.width = Math.round(w * k); c.height = Math.round(h * k);
-  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
-  return { pid: uid('P'), data: c.toDataURL('image/jpeg', .8) };
+const MAX_PHOTO = 490000; // 每張照片的檔案大小（位元組），留一點餘裕，一定在 500KB 以內
+const photoBytes = d => Math.floor((d.length - d.indexOf(',') - 1) * 3 / 4);
+function shrink(src, w, h, area) {
+  const a = area || { x: 0, y: 0, w, h }, c = document.createElement('canvas');
+  for (let side = 1600; ; side = Math.round(side * .8)) {
+    const k = Math.min(1, side / Math.max(a.w, a.h));
+    c.width = Math.max(1, Math.round(a.w * k)); c.height = Math.max(1, Math.round(a.h * k));
+    c.getContext('2d').drawImage(src, a.x, a.y, a.w, a.h, 0, 0, c.width, c.height);
+    for (const q of [.86, .76, .66, .56]) {
+      const data = c.toDataURL('image/jpeg', q);
+      if (photoBytes(data) <= MAX_PHOTO) return { pid: uid('P'), data };
+    }
+  }
+}
+/** 相機畫面會填滿外框、超出的看不到；只取看得到的那一塊，拍到的才會跟畫面一樣。 */
+function shot(v) {
+  const vw = v.videoWidth, vh = v.videoHeight, W = v.clientWidth || vw, H = v.clientHeight || vh;
+  const k = Math.max(W / vw, H / vh), w = Math.min(vw, W / k), h = Math.min(vh, H / k);
+  return shrink(v, vw, vh, { x: (vw - w) / 2, y: (vh - h) / 2, w, h });
+}
+/** 用 <img> 讀檔，手機直拍、橫拍的方向才會正確。 */
+async function readImage(file) {
+  const im = new Image(), url = URL.createObjectURL(file);
+  try { await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; }); return im; }
+  finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
 }
 
 /* ── 別台裝置有新資料時自動更新 ── */
@@ -620,12 +653,12 @@ const looking = {}, missed = {}, failed = {};
 let chain = Promise.resolve();
 function lookup(jan, force, now) { // now：表單正等著看結果，不跟其他條碼排隊
   if (!jan || looking[jan]) return looking[jan];
-  if (!force && ((S.products[jan] || {}).name || missed[jan])) return Promise.resolve();
+  if (!force && (title(S.products[jan] || {}) || missed[jan])) return Promise.resolve(); // 建過的（含自己取名的）直接沿用
   delete failed[jan]; delete missed[jan];
   const job = looking[jan] = (now ? Promise.resolve() : chain).then(() => call('lookup', { jan, force })).then(p => {
     delete looking[jan];
     if (p.alts && p.alts.length) S.alts[jan] = p.alts;
-    if (p.name) { merge(p); findPrice(jan); } else missed[jan] = p.errs || [];
+    if (title(p)) { merge(p); findPrice(jan); } else missed[jan] = p.errs || [];
     onProduct(jan); renderAll();
   }).catch(e => { delete looking[jan]; failed[jan] = explain(e); onProduct(jan); });
   if (!now) chain = job;
@@ -633,6 +666,45 @@ function lookup(jan, force, now) { // now：表單正等著看結果，不跟其
 }
 /** 伺服器查到的資料併進來，再疊上還沒上傳的手動修改。 */
 function merge(p) { putProduct(p); S.queue.filter(o => o.t === 'product' && o.jan === p.jan).forEach(applyLocal); }
+
+/* ── 用名字找：條碼沒有登錄的限定品，輸入盒子上的名字，看圖點選 ── */
+async function findByName() {
+  const c = cur, q = $('f_q').value.trim(), box = $('pHits');
+  if (q.length < 2) { box.innerHTML = '<p class="hint">至少輸入兩個字</p>'; return $('f_q').focus(); }
+  c.q = q; c.hits = []; $('f_q').blur();
+  box.innerHTML = '<i class="sk"></i><i class="sk half"></i>';
+  let r;
+  try { r = await call('find', { q }); }
+  catch (e) { if (cur === c && c.q === q) box.innerHTML = `<p class="hint">${esc(explain(e))}</p>`; return; }
+  if (cur !== c || c.q !== q) return;
+  c.hits = r.list;
+  box.innerHTML = r.list.length ? '<div class="hits">' + r.list.map((h, i) => `<button type="button" data-act="hit" data-v="${i}"><span class="thumb">${h.img ? `<img src="${esc(h.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : BOX}</span><span><b>${esc(h.title || h.name)}</b><small>${esc([h.release && h.release + ' 發售', h.jpy && '¥' + Number(h.jpy).toLocaleString('en-US'), h.src === '魂商店' ? '官方' : h.src].filter(Boolean).join('　'))}</small></span></button>`).join('') + '</div>'
+    : `<p class="hint">找不到「${esc(q)}」。少打幾個字再找一次，或直接在上面填中文名字。${r.errs.length ? '<br>' + esc(r.errs.join('；')) : ''}</p>`;
+}
+async function useHit(b) {
+  const c = cur, jan = c.jan, all = [...$('pHits').querySelectorAll('button')];
+  all.forEach(x => { x.disabled = true; });
+  b.querySelector('small').textContent = '帶入中';
+  let p;
+  try { p = await call('pick', { jan, hit: c.hits[Number(b.dataset.v)] }); }
+  catch (e) { if (cur === c) { all.forEach(x => { x.disabled = false; }); b.querySelector('small').textContent = '沒有成功，請再按一次。' + explain(e); } return; }
+  if (jan) {
+    S.queue = S.queue.map(o => o.t === 'product' && o.jan === jan ? Object.assign({}, o, { d: Object.fromEntries(Object.entries(o.d).filter(([k]) => k === 'msrp' || k === 'used')) }) : o);
+    store.set('queue', S.queue);
+    delete missed[jan]; delete failed[jan]; merge(p); findPrice(jan, true); renderAll();
+  }
+  if (cur !== c) return;
+  ['zh', 'name', 'release', 'msrp'].concat(jan ? [] : 'used').forEach(k => { $('f_' + k).value = p[k] == null ? '' : p[k]; delete c.touched[k]; });
+  c.manual = c.finding = false; c.picked = true;
+  onProduct(jan);
+  toast('已帶入：' + title(p));
+}
+function drawFind(jan, p) {
+  const named = $('f_zh').value || title(p), none = !cur.id && jan && !looking[jan] && !failed[jan] && !named && !cur.manual;
+  $('pFind').hidden = !(cur.finding || none);
+  $('pFindBtn').hidden = !$('pFind').hidden || !!looking[jan];
+  $('pFindBtn').textContent = named ? '不是這一款？用名字找' : '用名字找';
+}
 
 /* 台灣二手價查得比較慢，另外排一條隊 */
 const pricing = {};
@@ -809,7 +881,7 @@ function onFrame(jan) {
   candidate = ''; seen.jan = jan; seen.at = seen.since = now;
   finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
   beep(true);
-  onScan(jan, S.autoPhoto ? shrink(video, video.videoWidth, video.videoHeight) : null);
+  onScan(jan, S.autoPhoto ? shot(video) : null);
 }
 
 let hintTimer;
@@ -823,17 +895,18 @@ async function readPhoto(file) {
   toast('辨識中');
   let jan = '', bmp;
   try {
-    bmp = await createImageBitmap(file);
+    bmp = await readImage(file);
+    const W = bmp.naturalWidth, H = bmp.naturalHeight;
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
     for (const size of [1600, 2600, 900]) {
-      const s = Math.min(1, size / Math.max(bmp.width, bmp.height));
-      c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      const s = Math.min(1, size / Math.max(W, H));
+      c.width = Math.round(W * s); c.height = Math.round(H * s);
       g.drawImage(bmp, 0, 0, c.width, c.height);
       jan = (native && await viaNative(c)) || await viaZX(c, true);
       if (jan) break;
     }
   } catch (e) { console.warn(e); }
-  if (jan) { hideToast(); beep(true); onScan(jan, S.autoPhoto && bmp ? shrink(bmp, bmp.width, bmp.height) : null); }
+  if (jan) { hideToast(); beep(true); onScan(jan, S.autoPhoto && bmp ? shrink(bmp, bmp.naturalWidth, bmp.naturalHeight) : null); }
   else { beep(false); toast('照片裡讀不到條碼，請靠近一點、避開反光', { label: '重拍', fn: () => $('file').click() }, true); }
 }
 
@@ -931,7 +1004,13 @@ function openItem(id, jan, photo) {
           <div id="pAuto" aria-live="polite" hidden></div>
           <textarea class="field" id="f_zh" name="zh" rows="2" aria-label="中文名字" placeholder="中文名字">${esc(name)}</textarea>
           <p class="hint" id="pHint"></p>
+          <button type="button" class="alt-link" id="pFindBtn" data-act="openFind" hidden>用名字找</button>
         </div>
+      </div>
+      <div class="find" id="pFind" hidden>
+        <label for="f_q" class="l" style="font-weight:650;font-size:14px">用名字找</label>
+        <div class="line"><input class="field" id="f_q" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" placeholder="盒子上的名字，例：孫悟空 龍 40周年"><button type="button" class="btn" data-act="find">找</button></div>
+        <div id="pHits" aria-live="polite"></div>
       </div>
       ${isNew ? '' : facts}
       <div class="f"><label for="f_style">款式</label>${styles(it.jan).length ? chips('styleChip', 'radio', styles(it.jan), it.style) : ''}<input class="field" id="f_style" name="style" value="${esc(it.style)}" maxlength="60" autocomplete="off" placeholder="盲盒、不同版本才填，例：隱藏款"></div>
@@ -965,7 +1044,7 @@ function drawPhotos() {
 /** 相機開著就直接在表單裡拍，不必切到系統相機。 */
 function openSnap() {
   if (!cam.on) return $('shot').click();
-  $('snap').innerHTML = '<div class="snap"><video playsinline muted autoplay></video><div><button type="button" class="btn red" data-act="shutter">拍一張</button><button type="button" class="btn" data-act="snapDone">完成</button></div></div>';
+  $('snap').innerHTML = '<div class="snap"><video playsinline muted autoplay></video></div><div class="snapbar"><button type="button" class="btn red" data-act="shutter">拍一張</button><button type="button" class="btn" data-act="snapDone">完成</button></div>';
   const v = $('snap').querySelector('video'); v.srcObject = cam.stream; v.play().catch(() => {});
   $('snap').scrollIntoView({ block: 'center' });
 }
@@ -987,7 +1066,7 @@ function drawAuto(jan, p) {
   else {
     const raw = missed[jan] || [], noAuth = raw.find(x => /permission|authoriz|權限|授權/i.test(x));
     const errs = noAuth ? [explain(noAuth)] : raw; // 沒授權時每個來源都會失敗，講一次就好
-    box.innerHTML = `<p class="found">${errs.length ? '資料網站沒有回應' : '這個條碼查不到'}</p><p class="hint">${errs.length ? esc(errs.join('；')) + '<br>' : ''}可以先存檔，之後再補名字。</p>${again}　${errs.length ? '<button type="button" class="alt-link" data-act="diag">檢查原因</button>　' : ''}${web}`;
+    box.innerHTML = `<p class="found">${errs.length ? '資料網站沒有回應' : '這個條碼查不到'}</p><p class="hint">${errs.length ? esc(errs.join('；')) + '<br>' : ''}在下面輸入盒子上的名字就能找，也可以先存檔、之後再補。</p>${again}　${errs.length ? '<button type="button" class="alt-link" data-act="diag">檢查原因</button>　' : ''}${web}`;
   }
 }
 
@@ -1008,6 +1087,7 @@ function onProduct(jan) {
     : p.name ? esc(p.name) + '<br>' + [p.release && esc(p.release) + ' 發售', p.msrp && '建議 ' + money(p.msrp), !style && p.used && '二手約 ' + money(p.used)].filter(Boolean).join('，') + (p.url ? '<br><a href="' + esc(p.url) + '" target="_blank" rel="noopener">官方頁面</a>　' : p.release || p.msrp || p.used ? '<br>' : '') + '<a href="https://www.google.com/search?q=' + jan + '" target="_blank" rel="noopener">搜尋這個條碼</a>'
     : '查不到品名，可以先存，之後再補。<a href="https://www.google.com/search?q=' + jan + '" target="_blank" rel="noopener">搜尋這個條碼</a>';
   drawAuto(jan, p);
+  drawFind(jan, p);
   const alts = (S.alts[jan] || []).filter(n => n !== ta.value);
   $('pAlts').hidden = !alts.length;
   $('pAlts').innerHTML = alts.length ? '<details><summary>換一個日文品名</summary>' + alts.map(n => `<button type="button" data-act="alt">${esc(n)}</button>`).join('') + '</details>' : '';
@@ -1194,6 +1274,7 @@ form.addEventListener('submit', e => {
   } else if (cur.kind === 'pin') { S.pin = $('f_pin').value.trim(); store.set('pin', S.pin); close(); boot(); }
   else close();
 });
+form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'f_q') { e.preventDefault(); if (!e.isComposing) findByName(); } }); // 在找的欄位按 Enter 是搜尋，不是存檔
 form.addEventListener('input', e => {
   if (!cur) return;
   if (cur.touched && PF.includes(e.target.name)) cur.touched[e.target.name] = true;
@@ -1313,7 +1394,7 @@ const ACT = {
   refresh: () => { retry = 0; offline = false; boot().then(sendPhotos); },
   saveOnly: () => saveItem(true),
   snap: openSnap, snapDone: () => { $('snap').innerHTML = ''; },
-  shutter: () => { const v = $('snap').querySelector('video'); if (!v.videoWidth) return; cur.photos.push(shrink(v, v.videoWidth, v.videoHeight)); beep(true); drawPhotos(); },
+  shutter: () => { const v = $('snap').querySelector('video'); if (!v.videoWidth) return; cur.photos.push(shot(v)); beep(true); drawPhotos(); },
   rmNew: b => { cur.photos.splice(Number(b.dataset.v), 1); drawPhotos(); },
   rmSaved: b => confirmTwice(b, () => {
     const it = item(cur.id);
@@ -1328,6 +1409,7 @@ const ACT = {
   more: () => { S.limit += 120; renderStock(); },
   step: b => { const i = $('f_qty'), max = cur.kind === 'sale' ? cur.max : 9999; i.value = Math.max(1, Math.min(max, (parseInt(i.value, 10) || 1) + Number(b.dataset.v))); syncAmount(); },
   alt: b => { $('f_name').value = b.textContent; cur.touched.name = true; toast('日文品名已更換'); },
+  find: findByName, hit: useHit, openFind: () => { cur.finding = true; onProduct(cur.jan); $('f_q').focus(); },
   diag: openDiag, camHelp: openCamHelp, link: openLink,
   camRetry: () => { close(); if (S.view !== 'scan') go('scan'); startCam(); },
   photoNow: () => { close(); $('file').click(); },
@@ -1351,7 +1433,8 @@ $('file').addEventListener('change', e => { const f = e.target.files[0]; e.targe
 $('shot').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f || !cur || cur.kind !== 'item') return;
-  try { const b = await createImageBitmap(f); cur.photos.push(shrink(b, b.width, b.height)); drawPhotos(); } catch (x) { toast('這張照片讀不進來，請再拍一次', null, true); }
+  const c = cur;
+  try { const b = await readImage(f); c.photos.push(shrink(b, b.naturalWidth, b.naturalHeight)); if (cur === c) drawPhotos(); } catch (x) { toast('這張照片讀不進來，請再拍一次', null, true); }
 });
 let qTimer;
 $('q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => { S.limit = 80; renderStock(); }, 120); });
