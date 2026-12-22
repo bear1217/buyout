@@ -211,6 +211,18 @@ details[open] summary::before { content: "－"; }
 .snap { width: min(100%, 45dvh); aspect-ratio: 3 / 4; margin: 0 auto 8px; background: #101215; border-radius: var(--r); overflow: hidden; }
 .snap video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .snapbar { display: flex; justify-content: center; gap: 8px; margin-bottom: 12px; }
+.export { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--mute); }
+.export .btn { min-height: 44px; flex: 1; color: var(--ink); }
+.tpl { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: 14px; overflow-wrap: anywhere; }
+.lots { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+.lot { display: grid; grid-template-columns: 28px 48px minmax(0, 1fr) 104px; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.lot > input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--ink); }
+.lot .thumb { width: 48px; height: 48px; }
+.lot b { display: block; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.lot small { display: block; font-size: 13px; color: var(--mute); }
+.lot .why { color: var(--red); font-weight: 600; }
+.lot .why:empty { display: none; }
+.lot .field { text-align: right; padding: 0 10px; }
 .find { display: grid; gap: 8px; }
 .find .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .hits { display: grid; gap: 6px; }
@@ -301,6 +313,7 @@ details[open] summary::before { content: "－"; }
           </select>
         </div>
         <div class="tabs" id="tabs" role="group" aria-label="篩選"></div>
+        <div class="export"><span>下載上架檔</span><button type="button" class="btn" data-act="export" data-v="myship">賣貨便</button><button type="button" class="btn" data-act="export" data-v="shopee">蝦皮</button></div>
       </div>
       <ul id="stockList"></ul>
       <button type="button" class="btn more" data-act="more" id="more" hidden>顯示更多</button>
@@ -318,6 +331,7 @@ details[open] summary::before { content: "－"; }
 
 <input type="file" id="file" accept="image/*" capture="environment" hidden>
 <input type="file" id="shot" accept="image/*" capture="environment" hidden>
+<input type="file" id="tplFile" accept=".xlsx,.xlsm" hidden>
 <dialog id="dlg"><form id="form" novalidate></form></dialog>
 <div id="toast" role="status" hidden></div>
 
@@ -345,7 +359,7 @@ const DEFAULTS = {
   misses: ['缺手型', '缺頭雕', '缺特效件', '缺武器', '缺支架', '缺說明書', '盒損', '關節鬆', '掉漆'],
   channels: ['現場', '其他'], locs: []
 };
-const VERSION = 6; // 要和 Code.gs 相同
+const VERSION = 7; // 要和 Code.gs 相同
 const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
@@ -1243,6 +1257,259 @@ async function openDiag() {
   draw();
 }
 
+/* ═════════ 下載上架檔：把在庫商品填進賣貨便、蝦皮的官方範本 ═════════ */
+const SHOPS = {
+  myship: {
+    name: '賣貨便', ext: 'xlsm', mime: 'application/vnd.ms-excel.sheet.macroEnabled.12', sheet: '單規格商品匯入', head: 6,
+    need: ['商品名稱', '商品圖片', '商品描述', '規格', '數量', '價格', '商品狀態'], max: 50, photos: 7, price: 20000,
+    from: '賣貨便賣家中心 →「批次新增商品」→ 下載範例檔',
+    url: f => 'https://drive.google.com/file/d/' + f + '/view?usp=sharing',
+    next: ['用 Excel 打開檔案，選「啟用內容」，再按上方的「驗證」。', '每一列都顯示「驗證通過」後存檔。', '到賣貨便賣家中心的「批次新增商品」上傳。']
+  },
+  shopee: {
+    name: '蝦皮', ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', sheet: '上傳模板', head: 1,
+    need: ['ps_product_name', 'ps_product_description', 'ps_price', 'ps_stock', 'ps_item_cover_image'], max: 1000, photos: 9, price: 499999,
+    from: '蝦皮賣家中心 → 我的商品 → 批次工具 → 新增商品 → 下載範本',
+    url: f => 'https://lh3.googleusercontent.com/d/' + f + '=s1600',
+    next: ['到蝦皮賣家中心 → 我的商品 → 批次工具 → 新增商品，上傳這個檔案。', '到「尚未刊登」檢查分類、照片和必填屬性，再按上架。']
+  }
+};
+const CATS = [['101385', '公仔'], ['101392', '動漫周邊'], ['101387', '組裝模型'], ['101408', '扭蛋盒玩'], ['', '讓蝦皮自己推薦']]; // 愛好與收藏品底下的分類代碼
+const FIRST = 7; // 兩個範本都從第 7 列開始填商品
+
+/* ── xlsx 是 zip：只改商品那張表，其他內容（巨集、說明、保護）原封不動 ── */
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+function unzip(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf), out = [];
+  let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('BAD_TPL');
+  for (let n = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true); n--;) {
+    const nl = v.getUint16(p + 28, true), off = v.getUint32(p + 42, true), at = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
+    out.push({ name: new TextDecoder().decode(u.subarray(p + 46, p + 46 + nl)), method: v.getUint16(p + 10, true), crc: v.getUint32(p + 16, true), full: v.getUint32(p + 24, true), raw: u.subarray(at, at + v.getUint32(p + 20, true)) });
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return out;
+}
+function zip(files) {
+  const parts = [], dir = [];
+  let at = 0;
+  files.forEach(f => {
+    const name = new TextEncoder().encode(f.name), h = new DataView(new ArrayBuffer(46));
+    h.setUint32(0, 0x02014b50, true); h.setUint16(4, 20, true); h.setUint16(6, 20, true); h.setUint16(8, 0x800, true); h.setUint16(10, f.method, true);
+    h.setUint16(14, 0x21, true); h.setUint32(16, f.crc, true); h.setUint32(20, f.raw.length, true); h.setUint32(24, f.full, true); h.setUint16(28, name.length, true); h.setUint32(42, at, true);
+    const local = new Uint8Array(30);
+    local.set([0x50, 0x4b, 3, 4]); local.set(new Uint8Array(h.buffer, 6, 26), 4);
+    parts.push(local, name, f.raw); dir.push(new Uint8Array(h.buffer), name);
+    at += 30 + name.length + f.raw.length;
+  });
+  const size = dir.reduce((n, x) => n + x.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+  return parts.concat(dir, new Uint8Array(end.buffer));
+}
+async function textOf(f) {
+  const raw = f.method === 8 ? await new Response(new Blob([f.raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer() : f.raw;
+  return new TextDecoder().decode(raw);
+}
+const withText = (f, text) => { const raw = new TextEncoder().encode(text); return { name: f.name, method: 0, crc: crc32(raw), full: raw.length, raw }; };
+const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+const tag = (d, n) => [...d.getElementsByTagNameNS('*', n)];
+const colNo = c => [...c].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0);
+
+/** 讀範本：找到商品表、每個欄位在哪一欄。欄位順序改了也對得上，缺欄位就不收。 */
+async function openBook(buf, k) {
+  const shop = SHOPS[k];
+  try {
+    const files = unzip(buf), get = n => files.find(f => f.name === n);
+    const sheetTag = tag(xml(await textOf(get('xl/workbook.xml'))), 'sheet').find(s => s.getAttribute('name') === shop.sheet);
+    const rid = sheetTag.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const path = tag(xml(await textOf(get('xl/_rels/workbook.xml.rels'))), 'Relationship').find(x => x.getAttribute('Id') === rid).getAttribute('Target');
+    const sheet = get(path[0] === '/' ? path.slice(1) : 'xl/' + path), sst = get('xl/sharedStrings.xml');
+    const strs = tag(xml(await textOf(sst)), 'si').map(si => tag(si, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join(''));
+    const doc = xml(await textOf(sheet)), rows = tag(doc, 'row');
+    const cells = n => { const o = {}, row = rows.find(x => +x.getAttribute('r') === n); if (row) tag(row, 'c').forEach(c => { o[c.getAttribute('r').replace(/\d/g, '')] = c; }); return o; };
+    const val = c => { const v = c && tag(c, 'v')[0]; return !v ? '' : c.getAttribute('t') === 's' ? strs[+v.textContent] : v.textContent; };
+    const head = {}, names = cells(3), top = cells(shop.head), like = cells(FIRST + 1), cols = tag(doc, 'col');
+    Object.keys(top).forEach(c => { head[k === 'shopee' ? val(top[c]).split('|')[0] : val(top[c]).replace(/[＊*\s]|[（(].*$/g, '')] = c; });
+    if (shop.need.some(n => !head[n])) throw new Error('BAD_TPL');
+    const style = c => { const n = colNo(c), d = cols.find(x => +x.getAttribute('min') <= n && +x.getAttribute('max') >= n); return like[c] && like[c].getAttribute('s') || d && d.getAttribute('style') || ''; };
+    const ways = Object.keys(head).filter(h => /^channel_id\./.test(h)).map(h => ({ key: h, name: val(names[head[h]]) }));
+    return { files, sheet, sst, count: strs.length, head, style, ways };
+  } catch (e) { console.warn(e); throw new Error(typeof DecompressionStream === 'undefined' ? '這個瀏覽器太舊，請更新或改用電腦的 Chrome' : 'BAD_TPL'); }
+}
+async function fillBook(b, list) {
+  let n = b.count;
+  const add = [], safe = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const body = list.map((d, i) => `<row r="${FIRST + i}">` + Object.keys(d).filter(h => b.head[h] && d[h] !== '' && d[h] != null)
+    .map(h => [b.head[h], d[h]]).sort((x, y) => colNo(x[0]) - colNo(y[0])).map(([c, v]) => {
+      const s = b.style(c), at = `<c r="${c}${FIRST + i}"${s && ` s="${s}"`}`;
+      if (typeof v === 'number') return `${at}><v>${v}</v></c>`;
+      add.push(`<si><t xml:space="preserve">${safe(v)}</t></si>`);
+      return `${at} t="s"><v>${n++}</v></c>`;
+    }).join('') + '</row>').join('');
+  const sheet = (await textOf(b.sheet)).replace(/<row\b[^>]*?\sr="(\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g, (m, x) => +x >= FIRST ? '' : m)
+    .replace('</sheetData>', () => body + '</sheetData>').replace(/(<dimension ref="A1:[A-Z]+)\d+"/, (m, x) => x + (FIRST - 1 + list.length) + '"');
+  const sst = (await textOf(b.sst)).replace(/<sst\b[^>]*>/, m => m.replace(/(\b(?:uniqueC|c)ount=")(\d+)/g, (x, a, c) => a + (+c + add.length))).replace('</sst>', () => add.join('') + '</sst>');
+  return zip(b.files.map(f => f === b.sheet ? withText(f, sheet) : f === b.sst ? withText(f, sst) : f));
+}
+
+/* ── 商品 → 上架內容 ── */
+const isNew = x => /全新|未拆/.test(x.cond || '');
+const exported = (x, k) => String(x.listed || '').includes(SHOPS[k].name);
+/** 條碼、款式、狀態、缺件、備註、開價都一樣的，合成一件商品上架，數量相加。 */
+function lotsOf(k, all) {
+  const m = new Map();
+  S.items.filter(x => x.left > 0 && (all || !exported(x, k))).sort((a, b) => b.at - a.at).forEach(x => {
+    const key = [x.jan || x.zh || x.id, x.zh, x.style, x.cond, x.miss, x.note, x.price].join('\u0001');
+    if (!m.has(key)) m.set(key, []);
+    m.get(key).push(x);
+  });
+  return [...m.values()].map(l => ({ id: l[0].id, it: l[0], items: l, qty: sum(l, x => x.left), photos: l.flatMap(photoIds) }));
+}
+/** 二手、缺件的直接寫在品名上，名字太長時截名字、不截狀態；蝦皮規定至少 10 個字，太短才補。 */
+function sellName(x, k) {
+  if (!title(x)) return '';
+  const one = a => a.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(), tail = one([x.style, isNew(x) ? '' : '二手', isNew(x) ? '' : x.cond, isNew(x) ? '' : x.miss]).slice(0, 34);
+  let s = one([title(x).slice(0, 59 - tail.length), tail]);
+  if (k === 'shopee' && s.length < 10) s = one([s, isNew(x) ? x.cond : '', '現貨']);
+  return k === 'myship' ? wide(s) : s;
+}
+/** 賣貨便不收的半形符號，照官方範本的規則換成全形。 */
+const wide = s => s.replace(/[&()=;'"<>\\~]/g, c => '＆（）＝；’”＜＞＼～'['&()=;\'"<>\\~'.indexOf(c)]);
+function sellText(x, tail) {
+  const l = [['商品', title(x)], ['日文品名', x.name !== title(x) && x.name], ['款式', x.style], ['狀態', x.cond], ['缺件／問題', x.miss], ['備註', x.note], ['發售時間', x.release], ['商品條碼', x.jan]];
+  return l.filter(p => p[1]).map(p => `【${p[0]}】${p[1]}`).join('\n') + (tail ? '\n\n' + tail : '');
+}
+function whyNot(l, k) {
+  const x = l.it, p = Math.round(x.price);
+  return !title(x) ? '還沒有名字' : !(p > 0) ? '還沒填開價' : p > SHOPS[k].price ? SHOPS[k].name + '單價上限 ' + money(SHOPS[k].price) : k === 'shopee' && sellName(x, k).length < 10 ? '名字太短，蝦皮至少要 10 個字' : '';
+}
+function sellRow(l, k, o, bad) {
+  const x = l.it, pics = o.photos ? l.photos.filter(f => !bad.includes(f)).slice(0, SHOPS[k].photos).map(SHOPS[k].url) : [], price = String(Math.round(x.price));
+  if (k === 'myship') return {
+    商品名稱: sellName(x, k), 商品圖片: pics.join('\n'), 商品描述: sellText(x, o.tail).replace(/</g, '＜').replace(/>/g, '＞').slice(0, 1900),
+    規格: wide((x.style || x.cond || '單一款式').replace(/[,\-\s]+/g, ' ').trim()).slice(0, 25), 數量: String(Math.min(l.qty, 99999)), 價格: price, 商品狀態: isNew(x) ? '新品' : '二手'
+  };
+  const d = {
+    ps_category: o.cat ? Number(o.cat) : '', ps_product_name: sellName(x, k), ps_product_description: sellText(x, o.tail).slice(0, 3000), ps_sku_parent_short: (x.jan || 'SHF') + '-' + l.id.slice(-6),
+    ps_price: price, ps_stock: l.qty, ps_gtin_code: /^\d{8,14}$/.test(x.jan) ? x.jan : '', ps_item_cover_image: pics[0], ps_weight: o.kg, ps_length: o.size[0], ps_width: o.size[1], ps_height: o.size[2]
+  };
+  pics.slice(1).forEach((u, i) => { d['ps_item_image_' + (i + 1)] = u; });
+  cur.book.ways.forEach(w => { d[w.key] = o.ways.includes(w.key) ? '開啟' : '關閉'; });
+  return d;
+}
+
+/* ── 匯出畫面 ── */
+const books = {}; // 這次開網頁讀過的範本
+const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+function openExport(k) {
+  const shop = SHOPS[k], o = Object.assign({ tail: '', photos: false, cat: '101385', ways: null, kg: '', size: ['', '', ''] }, store.get('shop_' + k, {}));
+  show({ kind: 'export', shop: k, o, all: false, off: new Set(), book: null, lots: [] }, `${head('下載' + shop.name + '上架檔')}<div class="db">
+    <div id="xTpl"></div>
+    <label class="check"><input type="checkbox" id="xPhotos" ${o.photos ? 'checked' : ''}><span>放上實物照。這次匯出的照片會變成「知道連結的人都能看」，${shop.name}才抓得到<span id="xCount"></span></span></label>
+    <details id="xMore"><summary>${k === 'shopee' ? '配送方式、分類、包裹、' : ''}共用說明</summary><div class="grid">
+      ${k === 'shopee' ? `<div id="xWays"></div><div class="f"><label for="xCat">分類</label><select class="field" id="xCat">${CATS.map(c => `<option value="${c[0]}" ${c[0] === o.cat ? 'selected' : ''}>${c[1]}</option>`).join('')}</select></div>
+      <div class="two">${input('kg', '重量（公斤，可不填）', o.kg, 'inputmode="decimal" placeholder="0.5"')}${input('size', '長×寬×高（公分，可不填）', o.size.filter(Boolean).join('x'), 'placeholder="20x16x8"')}</div>` : ''}
+      <div class="f"><label for="xTail">每件描述最後都加上</label><textarea class="field" id="xTail" rows="3" maxlength="800" placeholder="例如：出貨時間、退換貨說明">${esc(o.tail)}</textarea></div></div></details>
+    <div id="xRange"></div><p class="hint" id="xNote"></p><ul class="lots" id="xLots"></ul>
+    <p class="err" id="err" role="alert"></p></div><div class="df"><button class="btn red" id="xGo">下載</button></div>`);
+  drawLots(); loadBook(k);
+}
+async function loadBook(k) {
+  const c = cur;
+  if (!books[k]) {
+    $('xTpl').innerHTML = '<p class="hint">正在讀取範本</p>';
+    try {
+      const t = await call('tplGet', { k });
+      if (t.name) books[k] = Object.assign(await openBook(Uint8Array.from(atob(t.data), x => x.charCodeAt(0)).buffer, k), { title: t.name, at: t.at });
+    } catch (e) { if (cur === c) $('err').textContent = e.message === 'BAD_TPL' ? '存著的範本讀不懂，請重新選擇' : explain(e); }
+  }
+  if (cur === c) drawBook();
+}
+function drawBook() {
+  const c = cur, shop = SHOPS[c.shop], b = c.book = books[c.shop] || null;
+  $('xTpl').innerHTML = b ? `<div class="tpl"><span>範本：${esc(b.title)}（${day(b.at)} 選的）</span><button type="button" class="alt-link" data-act="tplPick">換範本</button></div>`
+    : `<p style="margin-bottom:8px">第一次要先選${shop.name}的官方範本，選一次就會記住。</p><button type="button" class="btn" data-act="tplPick">選擇範本檔</button><p class="hint">下載位置：${esc(shop.from)}</p>`;
+  if (b && c.shop === 'shopee') $('xWays').innerHTML = set('配送方式', '<div class="chips">' + b.ways.map(w => `<label><input type="checkbox" name="way" value="${esc(w.key)}" ${(c.o.ways ? c.o.ways.includes(w.key) : !/宅配/.test(w.name)) ? 'checked' : ''}><span>${esc(w.name)}</span></label>`).join('') + '</div>');
+  countLots();
+}
+async function takeBook(file) {
+  const c = cur, k = c.shop;
+  $('err').textContent = '';
+  try {
+    const buf = await file.arrayBuffer();
+    books[k] = Object.assign(await openBook(buf, k), { title: file.name, at: Date.now() });
+    if (cur === c) drawBook();
+    call('tplPut', { k, name: file.name, data: b64(buf) }).then(() => toast('範本已記住')).catch(() => toast('範本這次可以用，但沒有存起來，下次要再選一次', null, true));
+  } catch (e) { if (cur === c) $('err').textContent = e.message === 'BAD_TPL' ? `這不是${SHOPS[k].name}的批次新增範本，請到「${SHOPS[k].from}」重新下載` : e.message; }
+}
+function drawLots() {
+  const c = cur, k = c.shop, fresh = lotsOf(k, false), every = lotsOf(k, true);
+  c.lots = c.all ? every : fresh;
+  $('xRange').innerHTML = `<div class="chips"><label><input type="radio" name="range" value="" ${c.all ? '' : 'checked'}><span>還沒匯出過 ${fresh.length}</span></label><label><input type="radio" name="range" value="1" ${c.all ? 'checked' : ''}><span>全部在庫 ${every.length}</span></label></div>`;
+  $('xLots').innerHTML = c.lots.map((l, i) => `<li class="lot"><input type="checkbox" data-lot="${i}" ${c.off.has(l.id) ? '' : 'checked'} aria-label="匯出這件">${thumb(l.it.jan)}
+    <div><b>${esc(sellName(l.it, k) || l.it.jan || '無條碼')}</b><small>${l.qty} 件　${esc(l.it.cond)}　${l.photos.length ? '照片 ' + l.photos.length + ' 張' : '沒有照片'}</small><small class="why" id="why${i}">${esc(whyNot(l, k))}</small></div>
+    <input class="field" data-price="${i}" inputmode="decimal" value="${esc(l.it.price)}" placeholder="${l.it.used ? '二手 ' + Math.round(l.it.used) : '開價'}" aria-label="開價" autocomplete="off"></li>`).join('')
+    || `<li class="empty"><b>${every.length ? '在庫的都匯出過了' : '沒有在庫商品'}</b>${every.length ? '要重新匯出，選「全部在庫」' : ''}</li>`;
+  countLots();
+}
+const readyLots = () => cur.lots.filter(l => !cur.off.has(l.id) && !whyNot(l, cur.shop));
+function countLots() {
+  const c = cur, shop = SHOPS[c.shop], ok = readyLots(), now = ok.slice(0, shop.max), skip = c.lots.filter(l => !c.off.has(l.id) && whyNot(l, c.shop)).length;
+  const cheap = c.lots.filter(l => !(l.it.price > 0) && l.it.used > 0).length, pics = sum(now, l => Math.min(l.photos.length, shop.photos));
+  $('xCount').textContent = pics ? `（${pics} 張）` : '';
+  $('xNote').innerHTML = [skip && `${skip} 件資料不齊，這次不會放進去。`, ok.length > shop.max && `${shop.name}一次最多 ${shop.max} 件，先下載前 ${shop.max} 件，剩下的再按一次。`, shots.length && `還有 ${shots.length} 張照片在上傳，等右上角顯示「已同步」再匯出，照片才會齊。`].filter(Boolean).join('<br>')
+    + (cheap ? ` <button type="button" class="alt-link" data-act="usedPrice">把 ${cheap} 件沒開價的填成二手價</button>` : '');
+  $('xGo').textContent = now.length ? `下載 ${now.length} 件商品` : '沒有可以下載的商品';
+  $('xGo').disabled = !now.length || !c.book || !!c.busy;
+}
+function setPrice(l, v) { l.items.forEach(x => { if (x.price !== v) commit({ t: 'edit', id: x.id, d: { price: v } }); }); }
+function readShop() {
+  const c = cur, o = { tail: $('xTail').value.trim(), photos: $('xPhotos').checked, cat: '', ways: null, kg: '', size: ['', '', ''] };
+  if (c.shop === 'shopee') {
+    o.cat = $('xCat').value; o.ways = [...form.querySelectorAll('[name=way]:checked')].map(x => x.value); o.kg = String(numOr($('f_kg').value));
+    const s = $('f_size').value.split(/[^\d.]+/).filter(Boolean);
+    if (s.length && s.length !== 3) { $('xMore').open = true; fail('包裹尺寸要填三個數字，或全部留空，例：20x16x8', 'f_size'); return null; }
+    if (s.length) o.size = s;
+    if (!o.ways.length) { $('xMore').open = true; fail('配送方式至少要選一個'); return null; }
+  }
+  store.set('shop_' + c.shop, o);
+  return o;
+}
+async function doExport() {
+  const c = cur, k = c.shop, shop = SHOPS[k], list = readyLots().slice(0, shop.max);
+  if (c.busy || !c.book || !list.length) return;
+  $('err').textContent = '';
+  const o = readShop();
+  if (!o) return;
+  c.busy = true; $('xGo').disabled = true;
+  const say = s => { if (cur === c) $('xGo').textContent = s; };
+  let parts;
+  const bad = [];
+  try {
+    const files = o.photos ? list.flatMap(l => l.photos.slice(0, shop.photos)) : [], packs = [];
+    for (let i = 0; i < files.length; i += 15) packs.push(files.slice(i, i + 15));
+    let done = 0;
+    const worker = async () => { for (let p; (p = packs.shift());) { bad.push(...(await call('share', { files: p })).bad); done += p.length; say(`照片準備中 ${done}／${files.length}`); } };
+    if (files.length) say(`照片準備中 0／${files.length}`);
+    await Promise.all([worker(), worker(), worker()]);
+    if (cur !== c) return;
+    say('正在產生檔案');
+    parts = await fillBook(c.book, list.map(l => sellRow(l, k, o, bad)));
+  } catch (e) { c.busy = false; if (cur === c) { $('err').textContent = explain(e); countLots(); } return; }
+  const d = new Date(), two = n => ('0' + n).slice(-2), name = `${shop.name}上架_${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}_${list.length}件.${shop.ext}`;
+  const url = URL.createObjectURL(new Blob(parts, { type: shop.mime })), a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  list.forEach(l => l.items.forEach(x => { if (!exported(x, k)) commit({ t: 'edit', id: x.id, d: { listed: [x.listed, shop.name].filter(Boolean).join('、') } }); }));
+  renderAll();
+  const used = k === 'shopee' ? list.filter(l => !isNew(l.it)).length : 0;
+  const none = list.filter(l => !o.photos || !l.photos.some(f => !bad.includes(f))).length;
+  show({ kind: 'info' }, `${head('檔案已下載')}<div class="db"><p><b>${esc(name)}</b></p><ol class="steps">${shop.next.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    <p class="hint">第一次先上傳一兩件，確認照片和價格都對，再上傳其他的。${bad.length ? `<br>有 ${bad.length} 張照片設定失敗，沒有放進檔案。` : ''}${none ? `<br>有 ${none} 件沒有放照片，要在${shop.name}後台自己補。` : ''}${used ? `<br>有 ${used} 件是二手，蝦皮範本沒有這個欄位，上架前要在後台把商品狀況改成二手。` : ''}<br>上傳失敗要重做時，回到這裡選「全部在庫」再下載。</p></div>
+    <div class="df"><a class="btn" style="display:grid;place-items:center;text-decoration:none;color:inherit" href="${url}" download="${esc(name)}">再下載一次</a><button class="btn red">完成</button></div>`);
+}
+
 /* ── 相機權限：網頁不能直接打開手機的設定，只能帶著使用者做 ── */
 async function camState() {
   try { return (await navigator.permissions.query({ name: 'camera' })).state; } catch (e) { return 'unknown'; }
@@ -1265,6 +1532,7 @@ form.addEventListener('submit', e => {
   if (cur.kind === 'item') saveItem();
   else if (cur.kind === 'sale') saveSale();
   else if (cur.kind === 'link') saveLink();
+  else if (cur.kind === 'export') doExport();
   else if (cur.kind === 'pick') { const s = $('f_style').value.trim(); if (!s) return fail('請輸入款式，或點上面的選項', 'f_style'); pick(s); }
   else if (cur.kind === 'preset') { const d = readForm(); S.preset = d; store.set('preset', d); S.autoPhoto = $('f_auto').checked; store.set('autoPhoto', S.autoPhoto); close(); renderScan(); }
   else if (cur.kind === 'manual') {
@@ -1274,7 +1542,15 @@ form.addEventListener('submit', e => {
   } else if (cur.kind === 'pin') { S.pin = $('f_pin').value.trim(); store.set('pin', S.pin); close(); boot(); }
   else close();
 });
-form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'f_q') { e.preventDefault(); if (!e.isComposing) findByName(); } }); // 在找的欄位按 Enter 是搜尋，不是存檔
+form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'f_q') { e.preventDefault(); if (!e.isComposing) findByName(); } // 在找的欄位按 Enter 是搜尋，不是存檔
+  if (e.key === 'Enter' && e.target.dataset.price) { e.preventDefault(); e.target.blur(); } });
+form.addEventListener('change', e => {
+  const t = e.target;
+  if (!cur || cur.kind !== 'export') return;
+  if (t.name === 'range') { cur.all = !!t.value; drawLots(); }
+  else if (t.dataset.lot) { const id = cur.lots[t.dataset.lot].id; cur.off[t.checked ? 'delete' : 'add'](id); countLots(); }
+  else if (t.dataset.price) { const i = t.dataset.price, l = cur.lots[i]; setPrice(l, numOr(t.value)); t.value = l.it.price; $('why' + i).textContent = whyNot(l, cur.shop); countLots(); }
+});
 form.addEventListener('input', e => {
   if (!cur) return;
   if (cur.touched && PF.includes(e.target.name)) cur.touched[e.target.name] = true;
@@ -1409,6 +1685,8 @@ const ACT = {
   more: () => { S.limit += 120; renderStock(); },
   step: b => { const i = $('f_qty'), max = cur.kind === 'sale' ? cur.max : 9999; i.value = Math.max(1, Math.min(max, (parseInt(i.value, 10) || 1) + Number(b.dataset.v))); syncAmount(); },
   alt: b => { $('f_name').value = b.textContent; cur.touched.name = true; toast('日文品名已更換'); },
+  export: b => openExport(b.dataset.v), tplPick: () => $('tplFile').click(),
+  usedPrice: b => confirmTwice(b, () => { cur.lots.forEach(l => { if (!(l.it.price > 0) && l.it.used > 0) setPrice(l, Math.round(l.it.used)); }); drawLots(); }, '確定填入？', b.textContent),
   find: findByName, hit: useHit, openFind: () => { cur.finding = true; onProduct(cur.jan); $('f_q').focus(); },
   diag: openDiag, camHelp: openCamHelp, link: openLink,
   camRetry: () => { close(); if (S.view !== 'scan') go('scan'); startCam(); },
@@ -1430,6 +1708,7 @@ document.addEventListener('click', e => {
   if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b);
 });
 $('file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) readPhoto(f); });
+$('tplFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f && cur && cur.kind === 'export') takeBook(f); });
 $('shot').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f || !cur || cur.kind !== 'item') return;
