@@ -363,9 +363,10 @@ const X = '<button type="button" class="x" data-act="close" aria-label="關閉">
 const DEFAULTS = {
   conds: ['全新未拆', '已拆完整', '有缺件', '零件用'],
   misses: ['缺手型', '缺頭雕', '缺特效件', '缺武器', '缺支架', '缺說明書', '盒損', '關節鬆', '掉漆'],
-  channels: ['現場', '其他'], locs: []
+  channels: ['現場', '其他'], locs: [],
+  states: ['未上架', '上架中', '售出', '收藏中', '未到貨', '贈品'], brands: [], kinds: []
 };
-const VERSION = 9; // 要和 Code.gs 相同
+const VERSION = 10; // 要和 Code.gs 相同
 const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
@@ -627,13 +628,15 @@ function total(it) {
   if (!it) return;
   const l = salesOf(it.id);
   it.sold = sum(l, s => s.qty); it.left = it.qty - it.sold; it.revenue = sum(l, s => s.amount);
+  if (it.left <= 0 && it.sold > 0) it.state = '售出';
 }
+const backIn = it => { if (it && it.left > 0 && it.state === '售出') it.state = '未上架'; };
 
 function applyLocal(op) {
   if (op.t === 'add') {
     if (item(op.id)) return;
     const p = S.products[op.d.jan] || {};
-    const it = Object.assign({ style: '', miss: '', note: '', loc: '', cost: '', price: '' }, op.d, { id: op.id });
+    const it = Object.assign({ style: '', miss: '', note: '', loc: '', cost: '', price: '', state: '未上架' }, op.d, { id: op.id });
     PF.forEach(k => { it[k] = it[k] || (k === 'used' && it.style ? '' : p[k]) || ''; });
     S.items.push(it); shareUsed(it, '', 'used' in op.d); total(it);
   } else if (op.t === 'edit') {
@@ -648,10 +651,10 @@ function applyLocal(op) {
     const it = item(op.item); if (!it) return;
     S.sales.push(Object.assign({ id: op.id, item: it.id, jan: it.jan, name: fullName(it) }, op.d)); total(it);
   } else if (op.t === 'sellEdit') {
-    const s = S.sales.find(x => x.id === op.id); if (s) { Object.assign(s, op.d); total(item(s.item)); }
+    const s = S.sales.find(x => x.id === op.id); if (s) { Object.assign(s, op.d); total(item(s.item)); backIn(item(s.item)); }
   } else if (op.t === 'unsell') {
     const s = S.sales.find(x => x.id === op.id); if (!s) return;
-    S.sales = S.sales.filter(x => x !== s); total(item(s.item));
+    S.sales = S.sales.filter(x => x !== s); total(item(s.item)); backIn(item(s.item));
   } else if (op.t === 'product') {
     putProduct(Object.assign({ jan: op.jan }, op.d));
   }
@@ -1021,6 +1024,13 @@ function openItem(id, jan, photo) {
   const more = `<div class="grid">${set('位置', chips('loc', 'radio', [''].concat(S.settings.locs), it.loc || ''))}
     <div class="two">${input('cost', '單件成本', it.cost, 'inputmode="decimal"')}${input('price', '我的開價', it.price, 'inputmode="decimal"')}</div>
     </div>`;
+  const list = (n, a) => `<datalist id="dl_${n}">${[...new Set((a || []).concat(S.items.map(x => x[n]).filter(Boolean)))].map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+  const mine = `<details><summary>我的紀錄（只有自己看得到）</summary><div class="grid">
+    ${set('販售狀態', chips('state', 'radio', S.settings.states.filter(s => s !== '售出' || it.state === s), it.state || '未上架'))}
+    <div class="two">${input('brand', '品牌', it.brand || '', 'list="dl_brand"')}${input('kind', '分類', it.kind || '', 'list="dl_kind"')}</div>${list('brand', S.settings.brands)}${list('kind', S.settings.kinds)}
+    <div class="two">${input('promo', '特價期', it.promo == null ? '' : it.promo, 'inputmode="decimal"')}${input('market', '已知市價', it.market == null ? '' : it.market, 'inputmode="decimal"')}</div>
+    <div class="two">${input('ship', '運費', it.ship == null ? '' : it.ship, 'inputmode="decimal"')}${input('bought', '購入時間', ymd(it.bought), 'type="date"')}</div>
+    ${input('seller', '賣家', it.seller || '', 'list="dl_seller"')}${list('seller')}</div></details>`;
   const src = isNew ? p : it;
   const facts = `<div class="grid"><div class="two">${input('release', '發售時間', src.release || '', 'placeholder="例：2018-10-27"')}${input('msrp', '建議售價（台幣）', src.msrp == null ? '' : src.msrp, 'inputmode="decimal"')}</div><p class="hint" id="pRate" style="margin-top:-12px"></p>
     <div class="f">${input('used', '台灣二手價' + (it.style ? '（這一款）' : ''), src.used == null ? '' : src.used, 'inputmode="decimal"')}<p class="hint" id="pBasis"></p></div>
@@ -1053,6 +1063,7 @@ function openItem(id, jan, photo) {
       <div class="f"><div class="l">實物照</div><div id="snap"></div><div class="photos" id="photos"></div></div>
       <div id="pAlts" class="alts"></div>
       ${isNew ? `<details><summary>位置、成本、開價</summary>${more}</details><details id="pFacts"><summary>發售時間、建議售價、二手價</summary>${facts}</details>` : more}
+      ${mine}
       ${hist.length ? `<div><div class="l" style="font-weight:650;font-size:14px;margin-bottom:6px">銷售紀錄</div><ul>${hist.map(s => `<li class="alts"><button type="button" data-act="editSale" data-id="${s.id}">${day(s.at)}　${s.qty} 件　<b>${money(s.amount)}</b>　${esc(s.channel)}</button></li>`).join('')}</ul></div>` : ''}
       <p class="err" id="err" role="alert"></p>
     </div>
@@ -1125,10 +1136,12 @@ function onProduct(jan) {
   $('pAlts').innerHTML = alts.length ? '<details><summary>換一個日文品名</summary>' + alts.map(n => `<button type="button" data-act="alt">${esc(n)}</button>`).join('') + '</details>' : '';
 }
 
+const ymd = t => t ? new Date(t + 288e5).toISOString().slice(0, 10) : ''; // 台灣時間的日期
 function readForm() {
   const f = new FormData(form), d = {};
-  ['zh', 'style', 'name', 'model', 'release', 'cond', 'note', 'loc', 'channel'].forEach(k => { if (f.has(k)) d[k] = String(f.get(k)).trim(); });
-  ['cost', 'price', 'amount', 'msrp', 'used'].forEach(k => { if (f.has(k)) d[k] = numOr(f.get(k)); });
+  ['zh', 'style', 'name', 'model', 'release', 'cond', 'note', 'loc', 'channel', 'state', 'brand', 'kind', 'seller'].forEach(k => { if (f.has(k)) d[k] = String(f.get(k)).trim(); });
+  ['cost', 'price', 'amount', 'msrp', 'used', 'promo', 'market', 'ship'].forEach(k => { if (f.has(k)) d[k] = numOr(f.get(k)); });
+  if (f.has('bought')) d.bought = f.get('bought') ? Date.parse(f.get('bought') + 'T00:00:00+08:00') || 0 : 0;
   if (f.has('qty')) d.qty = Math.max(1, Math.min(9999, parseInt(f.get('qty'), 10) || 1));
   if (cur.kind === 'item') d.miss = f.getAll('miss').join('、');
   return d;
@@ -1376,10 +1389,11 @@ async function fillBook(b, list) {
 const isNew = x => /全新|未拆/.test(x.cond || '');
 const exported = (x, k) => String(x.listed || '').includes(SHOPS[k].name);
 /** 條碼、款式、狀態、缺件、備註、開價都一樣的，合成一件商品上架，數量相加。 */
+const KEEP = ['收藏中', '未到貨', '贈品']; // 這些狀態不放進上架檔
 function lotsOf(k, all) {
   const m = new Map();
   S.items.filter(x => x.left > 0 && (all || !exported(x, k))).sort((a, b) => b.at - a.at).forEach(x => {
-    const key = [x.jan || x.zh || x.id, x.zh, x.style, x.cond, x.miss, x.note, x.price].join('\u0001');
+    const key = [x.jan || x.zh || x.id, x.zh, x.style, x.cond, x.miss, x.note, x.price, KEEP.includes(x.state) ? x.state : ''].join('\u0001');
     if (!m.has(key)) m.set(key, []);
     m.get(key).push(x);
   });
@@ -1409,7 +1423,7 @@ function sellText(x, tail) {
 }
 function whyNot(l, k) {
   const x = l.it, p = Math.round(x.price);
-  return !title(x) ? '還沒有名字' : !(p > 0) ? '還沒填開價' : p > SHOPS[k].price ? SHOPS[k].name + '單價上限 ' + money(SHOPS[k].price) : k === 'shopee' && sellName(x, k).length < 10 ? '名字太短，蝦皮至少要 10 個字' : '';
+  return KEEP.includes(x.state) ? '標示為' + x.state + '，不上架' : !title(x) ? '還沒有名字' : !(p > 0) ? '還沒填開價' : p > SHOPS[k].price ? SHOPS[k].name + '單價上限 ' + money(SHOPS[k].price) : k === 'shopee' && sellName(x, k).length < 10 ? '名字太短，蝦皮至少要 10 個字' : '';
 }
 function sellRow(l, k, o, bad) {
   const x = l.it, pics = o.photos ? l.photos.filter(f => !bad.includes(f)).slice(0, SHOPS[k].photos).map(SHOPS[k].url) : [], price = String(Math.round(x.price));
@@ -1603,7 +1617,7 @@ function syncAmount() {
 /* ═════════ 畫面 ═════════ */
 function tags(x) {
   const bad = x.miss || /缺|零件/.test(x.cond);
-  return (x.style ? `<span class="sty">${esc(x.style)}</span>` : '') + `<span class="${bad ? 'bad' : 'good'}">${esc(x.cond)}${x.miss ? '：' + esc(x.miss) : ''}</span>` + (x.loc ? `<span>${esc(x.loc)}</span>` : '') + (x.note ? `<span>${esc(x.note)}</span>` : '')
+  return (x.style ? `<span class="sty">${esc(x.style)}</span>` : '') + (x.state && x.state !== '未上架' ? `<span>${esc(x.state)}</span>` : '') + `<span class="${bad ? 'bad' : 'good'}">${esc(x.cond)}${x.miss ? '：' + esc(x.miss) : ''}</span>` + (x.loc ? `<span>${esc(x.loc)}</span>` : '') + (x.note ? `<span>${esc(x.note)}</span>` : '')
     + (photoIds(x).length || shots.some(s => s.id === x.id) ? `<span>照片 ${photoIds(x).length + shots.filter(s => s.id === x.id).length}</span>` : '');
 }
 const nameOf = x => title(x) ? `<button type="button" class="name">${esc(title(x))}</button>` : `<button type="button" class="name none">${looking[x.jan] ? '查詢品名中' : '待補品名'}</button>`;
@@ -1620,13 +1634,13 @@ function renderScan() {
 
 const FILTERS = {
   all: ['全部', () => true], check: ['待確認', x => !x.ok], left: ['在庫', x => x.left > 0], miss: ['缺件／問題', x => x.miss || /缺|零件/.test(x.cond)],
-  noname: ['待補品名', x => !title(x)], noprice: ['未開價', x => x.left > 0 && x.price === ''], gone: ['已售完', x => x.left <= 0]
+  noname: ['待補品名', x => !title(x)], onsale: ['上架中', x => x.state === '上架中'], keep: ['收藏中', x => x.state === '收藏中'], noprice: ['未開價', x => x.left > 0 && x.price === ''], gone: ['已售完', x => x.left <= 0]
 };
 function stockList() {
   const words = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const sorts = { new: (a, b) => b.at - a.at, name: (a, b) => (title(a) || '\uffff').localeCompare(title(b) || '\uffff', 'zh-Hant'), left: (a, b) => b.left - a.left, price: (a, b) => (b.price || 0) - (a.price || 0), used: (a, b) => (b.used || 0) - (a.used || 0) };
   return S.items.filter(FILTERS[S.filter][1]).filter(x => {
-    const hay = [x.zh, x.style, x.name, x.jan, x.model, x.release, x.cond, x.miss, x.note, x.loc].join(' ').toLowerCase();
+    const hay = [x.zh, x.style, x.name, x.jan, x.model, x.release, x.cond, x.miss, x.note, x.loc, x.brand, x.kind, x.seller].join(' ').toLowerCase();
     return words.every(w => hay.includes(w));
   }).sort(sorts[$('sort').value]);
 }
