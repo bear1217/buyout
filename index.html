@@ -70,7 +70,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .chips input:focus-visible + span { outline: 3px solid #2267c9; outline-offset: 2px; }
 
 /* ── 掃描 ── */
-#scan { display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--paper); overflow: hidden; }
+#scan { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--paper); overflow: hidden; }
 .finder { position: relative; height: clamp(230px, 42dvh, 430px); background: #101215; color: #fff; overflow: hidden; }
 .finder video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .guide { position: absolute; left: 50%; top: 46%; width: min(82%, 420px); aspect-ratio: 2.1; transform: translate(-50%, -50%); pointer-events: none;
@@ -213,6 +213,8 @@ details[open] summary::before { content: "－"; }
 .snap video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .snapbar { display: flex; justify-content: center; gap: 8px; margin-bottom: 12px; }
 .export { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--mute); }
+.bind { grid-row: 2; padding: 8px 16px; background: #fff4d6; color: var(--ink); font-weight: 600; } .bind span { flex: 1; } .export.bind .btn { flex: none; }
+.preset { grid-row: 3; } .today { grid-row: 4; }
 .export .btn { min-height: 44px; flex: 1; color: var(--ink); }
 .tpl { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: 14px; overflow-wrap: anywhere; }
 .lots { list-style: none; padding: 0; border-top: 1px solid var(--line); }
@@ -243,8 +245,9 @@ details[open] summary::before { content: "－"; }
   #app { grid-template: auto minmax(0, 1fr) / 92px minmax(0, 1fr); }
   header { grid-column: 1 / -1; padding: 8px 24px; }
   nav { grid-row: 2; grid-template: repeat(3, 78px) / 1fr; border-top: 0; border-right: 1px solid var(--line); }
-  #scan { grid-template: auto minmax(0, 1fr) / minmax(0, 1.2fr) minmax(340px, 1fr); }
-  .finder { grid-row: 1 / 3; height: 100%; }
+  #scan { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1.2fr) minmax(340px, 1fr); }
+  .finder { grid-row: 1 / 4; height: 100%; }
+  .bind { grid-row: 1; } .preset { grid-row: 2; } .today { grid-row: 3; }
   .today, .preset { border-left: 1px solid var(--line); }
   .stats { grid-template-columns: repeat(4, 1fr); }
   .stats div { padding: 14px 24px; }
@@ -292,6 +295,7 @@ details[open] summary::before { content: "－"; }
           <div class="two-alt"><button type="button" class="alt" data-act="camHelp" id="helpBtn" hidden>怎麼開權限</button><button type="button" class="alt" data-act="camRetry" id="retryBtn" hidden>再試即時相機</button><button type="button" class="alt" data-act="manual">手動輸入條碼</button></div>
         </div>
       </div>
+      <div class="export bind" id="bindBar" hidden><span id="bindText"></span><button type="button" class="btn" data-act="bindStop">取消</button></div>
       <div class="preset">
         <button type="button" class="what" data-act="preset">每件預設（點此修改）<b id="presetText"></b></button>
         <div class="seg" role="group" aria-label="掃描方式">
@@ -316,6 +320,7 @@ details[open] summary::before { content: "－"; }
         </div>
         <div class="tabs" id="tabs" role="group" aria-label="篩選"></div>
         <div class="export"><span>下載上架檔</span><button type="button" class="btn" data-act="export" data-v="myship">賣貨便</button><button type="button" class="btn" data-act="export" data-v="shopee">蝦皮</button></div>
+        <div class="export" id="imgBar" hidden><span id="imgText"></span><button type="button" class="btn" data-act="fillImg" id="imgBtn"></button></div>
       </div>
       <ul id="stockList"></ul>
       <button type="button" class="btn more" data-act="more" id="more" hidden>顯示更多</button>
@@ -366,7 +371,7 @@ const DEFAULTS = {
   channels: ['現場', '其他'], locs: [],
   states: ['未上架', '上架中', '售出', '收藏中', '未到貨', '贈品'], brands: [], kinds: []
 };
-const VERSION = 10; // 要和 Code.gs 相同
+const VERSION = 11; // 要和 Code.gs 相同
 const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
@@ -616,7 +621,7 @@ async function readImage(file) {
 
 /* ── 別台裝置有新資料時自動更新 ── */
 setInterval(async () => {
-  if (document.hidden || dlg.open || S.view === 'scan' || !S.loaded || S.queue.length || sending || offline || flushing) return;
+  if (document.hidden || dlg.open || S.view === 'scan' || !S.loaded || S.queue.length || sending || offline || flushing || filling) return;
   try { const v = await call('ver'); if (v !== S.ver && !dlg.open && !S.queue.length) boot(); } catch (e) {}
 }, 8000);
 
@@ -655,9 +660,98 @@ function applyLocal(op) {
   } else if (op.t === 'unsell') {
     const s = S.sales.find(x => x.id === op.id); if (!s) return;
     S.sales = S.sales.filter(x => x !== s); total(item(s.item)); backIn(item(s.item));
+  } else if (op.t === 'bind') {
+    const it = item(op.id), dup = op.from && item(op.from); if (!it) return;
+    bindLocal(it, op.jan);
+    if (dup && dup !== it) {
+      it.photos = [it.photos, dup.photos].filter(Boolean).join('\n'); it.qty = Math.max(it.qty, dup.qty);
+      ['loc', 'cost', 'price', 'miss', 'style', 'brand', 'kind', 'promo', 'market', 'ship', 'seller'].forEach(k => { if ((it[k] == null || it[k] === '') && dup[k] != null && dup[k] !== '') it[k] = dup[k]; });
+      if (dup.note && !(it.note || '').includes(dup.note)) it.note = [it.note, dup.note].filter(Boolean).join('；');
+      S.items = S.items.filter(x => x !== dup);
+    }
+    salesOf(it.id).forEach(s => { s.jan = it.jan; s.name = fullName(it); }); total(it);
   } else if (op.t === 'product') {
     putProduct(Object.assign({ jan: op.jan }, op.d));
   }
+}
+
+/** 補上、更換或拿掉條碼（與後端 bindJan_ 同規則）。 */
+function bindLocal(it, jan) {
+  if (it.jan === jan) return;
+  const note = it.note || '', own = (note.match(/原名：([^；]*)/) || [])[1], p = S.products[jan], had = it.jan;
+  it.jan = jan;
+  if (!jan) {
+    it.zh = own || it.zh; it.note = note.replace(/；?原名：[^；]*/, '').replace(/^；/, '');
+    if (own) it.name = it.model = it.release = it.msrp = it.used = '';
+    return;
+  }
+  if (!had && !own && it.zh && !(p && p.zh === it.zh)) it.note = [note, '原名：' + it.zh.replace(/；/g, '，')].filter(Boolean).join('；');
+  if (p) PF.forEach(k => { if (p[k] != null && p[k] !== '' && !(k === 'used' && it.style)) it[k] = p[k]; });
+  if (it.state === '未到貨') it.state = '未上架';
+}
+
+/* ── 沒有條碼的舊資料：掃到盒子時對回去，才不會重複 ── */
+const SAME = [['弗力札', '弗利沙'], ['弗力沙', '弗利沙'], ['弗利薩', '弗利沙'], ['貝吉達', '貝吉塔'], ['賽魯', '沙魯'], ['特蘭克斯', '特南克斯'], ['特南克絲', '特南克斯'], ['布瑪', '布馬'], ['山治', '香吉士'], ['利克姆', '利庫姆'], ['超級賽亞人', '超賽'], ['孫悟飯', '悟飯'], ['孫悟空', '悟空']];
+const gramCache = {};
+function grams(name) {
+  if (gramCache[name]) return gramCache[name];
+  let s = String(name).normalize('NFKC').toLowerCase();
+  SAME.forEach(w => { s = s.split(w[0]).join(w[1]); });
+  s = s.replace(/s\.?h\.?\s?figuarts|shf|海賊王|航海王|七?龍珠z?|無缺損|無缺|代理版?|日版|再版|初版|限定版?|可動|全新|二手|運輸盒|地台|底座/g, ' ');
+  const out = new Set();
+  (s.match(/[\p{L}\p{N}]+/gu) || []).forEach(w => { if (w.length === 1) out.add(w); for (let i = 0; i < w.length - 1; i++) out.add(w.slice(i, i + 2)); });
+  return gramCache[name] = out;
+}
+function alike(a, b) {
+  const x = grams(a), y = grams(b), m = Math.min(x.size, y.size);
+  if (!m) return 0;
+  let n = 0; x.forEach(g => { if (y.has(g)) n++; });
+  return n / m * Math.min(1, n / 2); // 只碰巧對到一個字組不算
+}
+const oldOnes = () => S.items.filter(x => !x.jan && x.left > 0 && title(x));
+const guess = name => name ? oldOnes().map(x => ({ x, s: alike(name, title(x)) })).filter(r => r.s >= .3).sort((a, b) => b.s - a.s) : [];
+const maybeDup = x => x.jan && x.left > 0 && !x.sold && title(x) && !/原名：/.test(x.note || '') && guess(title(x)).some(r => r.s >= .5);
+function sameRow(x) {
+  return `<button type="button" data-act="sameAs" data-v="${esc(x.id)}">${thumb('', true, x)}<span><b>${esc(fullName(x))}</b><small>${esc([x.cond, x.state, x.cost !== '' && x.cost != null && '成本 ' + money(x.cost), x.seller].filter(Boolean).join('　'))}</small></span></button>`;
+}
+/** 掃到的這件，是不是帳本裡那筆沒有條碼的舊資料。 */
+function drawSame() {
+  const c = cur, box = $('pSame'), it = c.id && item(c.id);
+  box.hidden = !c.jan || !oldOnes().length || !!(it && (it.sold || /原名：/.test(it.note || '')));
+  if (box.hidden) return;
+  const name = $('f_zh').value || title(S.products[c.jan] || {}), hits = guess(name).slice(0, 4), q = $('f_same') ? $('f_same').value : '';
+  const open = hits.length || (box.querySelector('details') || {}).open;
+  if (c.sameKey === name + oldOnes().length) return; // 沒變就不重畫，才不會打斷輸入
+  c.sameKey = name + oldOnes().length;
+  box.innerHTML = `<details ${open ? 'open' : ''}><summary>${hits.length ? '可能是這件舊資料，點一下補上條碼' : '合併到沒有條碼的舊資料'}</summary><div class="hits" id="sameHits">${hits.map(r => sameRow(r.x)).join('')}</div>
+    <input class="field" id="f_same" type="search" autocomplete="off" style="margin-top:8px" placeholder="不在上面？輸入名字找舊資料" aria-label="找舊資料" value="${esc(q)}"></details>`;
+}
+function findSame() {
+  const words = $('f_same').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = words.length ? oldOnes().filter(x => words.every(w => (title(x) + ' ' + (x.brand || '') + ' ' + (x.seller || '')).toLowerCase().includes(w))).slice(0, 12) : guess($('f_zh').value || title(S.products[cur.jan] || {})).slice(0, 4).map(r => r.x);
+  $('sameHits').innerHTML = list.map(sameRow).join('') || '<p class="hint">沒有符合的舊資料</p>';
+}
+/** 把條碼補到 id 這筆；from＝已經存成另一筆的重複資料。 */
+function bindTo(id, jan, from, photos) {
+  const was = title(item(id));
+  if (from) shots.forEach(s => { if (s.id === from) { s.id = id; idbDo(o => o.put(s)); } });
+  commit({ t: 'bind', id, jan, from: from || '' });
+  (photos || []).forEach(p => queuePhoto(id, p));
+  if (jan && !title(S.products[jan] || {})) lookup(jan);
+  renderAll();
+  toast(jan ? '條碼已補到「' + was + '」' : '已拿掉條碼', { label: '查看', fn: () => openItem(id) });
+}
+function openBind() {
+  const it = item(cur.id), keep = cur.id;
+  show({ kind: 'bind', id: keep }, `${head(it.jan ? '更換條碼' : '補條碼')}<div class="db"><p><b>${esc(fullName(it))}</b></p>${input('jan', '條碼數字', it.jan, 'inputmode="numeric" maxlength="17" style="font:600 26px/1.2 var(--num);letter-spacing:.04em"')}
+    <p class="hint">${it.jan ? '留空再按儲存，就會拿掉條碼、還原成原本的名字。' : '補上後，名字、發售時間和圖片會換成這個條碼查到的資料；你原本取的名字會記在備註。成本、賣家等紀錄不變。'}</p>
+    <p class="err" id="err" role="alert"></p></div><div class="df"><button type="button" class="btn" data-act="bindScan">用相機掃</button><button class="btn red">儲存</button></div>`);
+}
+function drawBind() {
+  const it = S.bind && item(S.bind);
+  if (!it) S.bind = null;
+  $('bindBar').hidden = !it;
+  if (it) $('bindText').textContent = '正在幫「' + title(it) + '」補條碼，請掃盒子';
 }
 
 function putProduct(p) {
@@ -717,7 +811,13 @@ async function findByName() {
     : `<p class="hint">找不到「${esc(q)}」。少打幾個字再找一次，或直接在上面填中文名字。${r.errs.length ? '<br>' + esc(r.errs.join('；')) : ''}</p>`;
 }
 async function useHit(b) {
-  const c = cur, jan = c.jan, all = [...$('pHits').querySelectorAll('button')];
+  const c = cur, jan = c.jan, all = [...$('pHits').querySelectorAll('button')], h = c.hits[Number(b.dataset.v)];
+  if (!jan && c.id) { // 已經建檔、沒有條碼：只換圖片，名字和價格照你原本的
+    if (!h.img) return toast('這一款沒有圖片，請選別的', null, true);
+    setImg(h.img, (h.src || '') + '「' + (h.title || h.name || '').slice(0, 80) + '」');
+    c.finding = false; onProduct(jan); toast('已換上圖片');
+    return;
+  }
   all.forEach(x => { x.disabled = true; });
   b.querySelector('small').textContent = '帶入中';
   let p;
@@ -730,6 +830,7 @@ async function useHit(b) {
   }
   if (cur !== c) return;
   ['zh', 'name', 'release', 'msrp'].concat(jan ? [] : 'used').forEach(k => { $('f_' + k).value = p[k] == null ? '' : p[k]; delete c.touched[k]; });
+  if (!jan && h.img) { c.img = h.img; c.imgSrc = (h.src || '') + '「' + (h.title || h.name || '').slice(0, 80) + '」'; }
   c.manual = c.finding = false; c.picked = true;
   onProduct(jan);
   toast('已帶入：' + title(p));
@@ -738,7 +839,7 @@ function drawFind(jan, p) {
   const named = $('f_zh').value || title(p), none = !cur.id && jan && !looking[jan] && !failed[jan] && !named && !cur.manual;
   $('pFind').hidden = !(cur.finding || none);
   $('pFindBtn').hidden = !$('pFind').hidden || !!looking[jan];
-  $('pFindBtn').textContent = named ? '不是這一款？用名字找' : '用名字找';
+  $('pFindBtn').textContent = cur.id && !jan ? '用名字找圖片' : named ? '不是這一款？用名字找' : '用名字找';
 }
 
 /* 台灣二手價查得比較慢，另外排一條隊 */
@@ -951,6 +1052,7 @@ function preset() {
   return { cond: S.settings.conds.includes(p.cond) ? p.cond : S.settings.conds[0], loc: p.loc || '', cost: p.cost == null ? '' : p.cost, price: p.price == null ? '' : p.price };
 }
 function onScan(jan, photo) {
+  if (S.bind && item(S.bind)) { const id = S.bind; S.bind = null; drawBind(); return bindTo(id, jan, '', photo ? [photo] : []); }
   lookup(jan, false, S.mode !== 'fast');
   if (S.mode !== 'fast') openItem(null, jan, photo);
   else if (styles(jan).length) openPick(jan, photo); // 這個條碼有分款，先問是哪一款才不會混在一起
@@ -997,7 +1099,8 @@ function chips(name, type, list, on, cls) {
 const set = (label, inner) => `<fieldset><legend>${label}</legend>${inner}</fieldset>`;
 const input = (name, label, v, extra) => `<div class="f"><label for="f_${name}">${label}</label><input class="field" id="f_${name}" name="${name}" value="${esc(v)}" autocomplete="off" ${extra || ''}></div>`;
 const stepper = (v, label) => `<div class="f"><label for="f_qty">${label}</label><div class="stepper"><button type="button" data-act="step" data-v="-1" aria-label="減一">−</button><input id="f_qty" name="qty" inputmode="numeric" value="${v}" autocomplete="off"><button type="button" data-act="step" data-v="1" aria-label="加一">＋</button></div></div>`;
-const thumb = (jan, now) => { const u = (S.products[jan] || {}).img; return `<div class="thumb">${u ? `<img src="${esc(u)}" alt="" ${now ? '' : 'loading="lazy"'} referrerpolicy="no-referrer">` : BOX}</div>`; };
+const picOf = (jan, it) => (S.products[jan] || {}).img || (it && it.img) || '';
+const thumb = (jan, now, it) => { const u = picOf(jan, it); return `<div class="thumb">${u ? `<img src="${esc(u)}" alt="" ${now ? '' : 'loading="lazy"'} referrerpolicy="no-referrer">` : BOX}</div>`; };
 const head = t => `<div class="dh"><h2 tabindex="-1" autofocus>${esc(t)}</h2>${X}</div>`;
 
 function show(c, html) {
@@ -1036,19 +1139,21 @@ function openItem(id, jan, photo) {
     <div class="f">${input('used', '台灣二手價' + (it.style ? '（這一款）' : ''), src.used == null ? '' : src.used, 'inputmode="decimal"')}<p class="hint" id="pBasis"></p></div>
     ${input('name', '日文品名', src.name || '')}${input('model', '品番', src.model || '')}</div>`;
   const hist = isNew ? [] : salesOf(id).sort((a, b) => b.at - a.at);
-  show({ kind: 'item', id, jan: it.jan, name, touched: {}, photos: photo ? [photo] : [], check: !isNew && !it.ok }, `
+  show({ kind: 'item', img: it.img || '', imgSrc: it.imgSrc || '', id, jan: it.jan, name, touched: {}, photos: photo ? [photo] : [], check: !isNew && !it.ok }, `
     ${head(isNew ? '建檔' : it.ok ? '編輯庫存' : '核對庫存')}
     <div class="db">
       <div class="prod">
-        <div id="pThumb">${thumb(it.jan)}</div>
+        <div id="pThumb">${thumb(it.jan, false, it)}</div>
         <div>
-          <div class="code"><span>${esc(it.jan || '無條碼')}</span>${have ? `<b>在庫已有 ${have} 件</b>` : ''}</div>
+          <div class="code"><span>${esc(it.jan || '無條碼')}</span>${have ? `<b>在庫已有 ${have} 件</b>` : ''}${isNew ? '' : `<button type="button" class="alt-link" data-act="bind" style="font:14px/1.6 inherit;padding:0">${it.jan ? '更換條碼' : '補條碼'}</button>`}</div>
           <div id="pAuto" aria-live="polite" hidden></div>
           <textarea class="field" id="f_zh" name="zh" rows="2" aria-label="中文名字" placeholder="中文名字">${esc(name)}</textarea>
           <p class="hint" id="pHint"></p>
+          <div id="pImg" hidden></div>
           <button type="button" class="alt-link" id="pFindBtn" data-act="openFind" hidden>用名字找</button>
         </div>
       </div>
+      <div id="pSame" hidden></div>
       <div class="find" id="pFind" hidden>
         <label for="f_q" class="l" style="font-weight:650;font-size:14px">用名字找</label>
         <div class="line"><input class="field" id="f_q" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" placeholder="盒子上的名字，例：孫悟空 龍 40周年"><button type="button" class="btn" data-act="find">找</button></div>
@@ -1125,18 +1230,68 @@ function onProduct(jan) {
   $('pRate').textContent = p.jpy ? '建議售價由日本定價 ¥' + Number(p.jpy).toLocaleString('en-US') + ' 依匯率換算，不是台灣公告價' : '';
   $('pRate').hidden = !p.jpy;
   $('pBasis').innerHTML = style && jan ? '有分款的要自己填，同款會一起更新。' + ruten : pricing[jan] ? '正在查露天行情' : esc(p.basis || '') + (p.zh ? ruten + '　<button type="button" class="alt-link" data-act="reprice">重新查</button>' : '');
-  $('pThumb').innerHTML = thumb(jan, true);
+  $('pThumb').innerHTML = thumb(jan, true, cur);
+  drawImg();
   hint.innerHTML = !jan ? '' : looking[jan] ? '正在查品名，可以先填下面'
     : p.name ? esc(p.name) + '<br>' + [p.release && esc(p.release) + ' 發售', p.msrp && '建議 ' + money(p.msrp), !style && p.used && '二手約 ' + money(p.used)].filter(Boolean).join('，') + (p.url ? '<br><a href="' + esc(p.url) + '" target="_blank" rel="noopener">官方頁面</a>　' : p.release || p.msrp || p.used ? '<br>' : '') + '<a href="https://www.google.com/search?q=' + jan + '" target="_blank" rel="noopener">搜尋這個條碼</a>'
     : '查不到品名，可以先存，之後再補。<a href="https://www.google.com/search?q=' + jan + '" target="_blank" rel="noopener">搜尋這個條碼</a>';
   drawAuto(jan, p);
   drawFind(jan, p);
+  drawSame();
   const alts = (S.alts[jan] || []).filter(n => n !== ta.value);
   $('pAlts').hidden = !alts.length;
   $('pAlts').innerHTML = alts.length ? '<details><summary>換一個日文品名</summary>' + alts.map(n => `<button type="button" data-act="alt">${esc(n)}</button>`).join('') + '</details>' : '';
 }
 
 const ymd = t => t ? new Date(t + 288e5).toISOString().slice(0, 10) : ''; // 台灣時間的日期
+/* ── 沒有條碼的商品圖：用名稱找，自動找的要看得出來、改得掉 ── */
+const autoImg = x => /^自動/.test(x.imgSrc || '');
+const noImg = x => x.left > 0 && title(x) && !picOf(x.jan, x) && !x.imgSrc && !looking[x.jan];
+function drawImg() {
+  const c = cur, box = $('pImg');
+  box.hidden = !(c.img || c.imgSrc) || !!(S.products[c.jan] || {}).img;
+  if (box.hidden) return;
+  box.innerHTML = `<p class="hint">圖片${esc(c.imgSrc ? '－' + c.imgSrc : '')}</p>` + (autoImg(c) ? '<button type="button" class="alt-link" data-act="imgOk">圖片正確</button>　' : '') + (c.img ? '<button type="button" class="alt-link" data-act="imgNo">不要這張</button>' : '');
+}
+function setImg(img, src) {
+  const c = cur;
+  c.img = img; c.imgSrc = src;
+  if (c.id) { commit({ t: 'edit', id: c.id, d: { img, imgSrc: src } }); renderAll(); }
+  $('pThumb').innerHTML = thumb(c.jan, true, c); drawImg();
+}
+let filling = null; // {done, all, found, stop}
+function drawFill() {
+  const n = S.items.filter(noImg).length, f = filling;
+  $('imgBar').hidden = !f && !n;
+  $('imgText').textContent = f ? `找圖中 ${f.done}／${f.all}，找到 ${f.found}` : `${n} 筆沒有圖片`;
+  $('imgBtn').textContent = f ? '停止' : '用名稱補圖片';
+}
+/** 一筆一筆找，隨時可停；關掉網頁後再按一次會接著做。 */
+async function fillImages() {
+  if (filling) { filling.stop = true; return; }
+  const list = S.items.filter(noImg).sort((a, b) => b.at - a.at).map(x => x.id), f = filling = { done: 0, all: list.length, found: 0, stop: false };
+  let bad = 0, last = '';
+  drawFill();
+  for (const id of list) {
+    if (f.stop) break;
+    const x = item(id);
+    if (x && noImg(x)) {
+      try {
+        if (S.queue.length) await flush();
+        const r = await call('image', { id });
+        bad = 0;
+        (r.ids || []).forEach(i => { const y = item(i); if (y) { y.img = r.img; y.imgSrc = r.src; if (r.img) f.found++; } });
+        if (r.ver === S.ver + 1) S.ver = r.ver;
+        if (S.view === 'stock' && !dlg.open) renderStock();
+      } catch (e) { last = explain(e); if (authProblem(e) || ++bad >= 3) break; }
+    }
+    f.done++; drawFill();
+  }
+  filling = null; drawFill();
+  if (bad >= 3) toast('圖片找到一半停下來了：' + last, null, true);
+  else toast(`補上 ${f.found} 張圖片` + (f.found ? '，請到「圖片待確認」看一下' : ''));
+  boot();
+}
 function readForm() {
   const f = new FormData(form), d = {};
   ['zh', 'style', 'name', 'model', 'release', 'cond', 'note', 'loc', 'channel', 'state', 'brand', 'kind', 'seller'].forEach(k => { if (f.has(k)) d[k] = String(f.get(k)).trim(); });
@@ -1157,6 +1312,7 @@ function saveItem(only) {
     if (cur.touched[k] && d[k] !== (p[k] == null ? '' : p[k])) fix[k] = d[k];
     delete d[k];
   });
+  if (!id && !jan && cur.img) { d.img = cur.img; d.imgSrc = cur.imgSrc; }
   const check = cur.check && !only, key = id || uid('A'), photos = cur.photos;
   if (check) d.ok = '是';
   if (id) commit({ t: 'edit', id, d });
@@ -1188,7 +1344,7 @@ function openSale(itemId, saleId) {
   show({ kind: 'sale', item: it && it.id, sale: s && s.id, max, price: it ? it.price : '', typed: !!s, at: s ? s.at : Date.now() }, `
     ${head(s ? '編輯銷售' : '售出')}
     <div class="db">
-      <div class="prod"><div>${thumb((it || s).jan)}</div><div><b>${esc(it ? (title(it) ? fullName(it) : it.jan + (it.style ? '（' + it.style + '）' : '')) : s.name || s.jan)}</b>
+      <div class="prod"><div>${thumb((it || s).jan, false, it)}</div><div><b>${esc(it ? (title(it) ? fullName(it) : it.jan + (it.style ? '（' + it.style + '）' : '')) : s.name || s.jan)}</b>
         <p class="hint">${it ? esc([it.cond, it.miss].filter(Boolean).join('，')) : '原庫存已刪除'}<br>可售 ${max} 件${it && it.price !== '' ? '，開價 ' + money(it.price) : ''}${it && it.cost !== '' ? '，成本 ' + money(it.cost) : ''}${it && it.used ? '，二手行情約 ' + money(it.used) : ''}</p></div></div>
       ${stepper(s ? s.qty : 1, '售出數量')}
       ${input('amount', '售出價（這次總共收多少）', s ? s.amount : it.price, 'inputmode="decimal" style="font:700 28px/1.2 var(--num)"')}
@@ -1489,7 +1645,7 @@ function drawLots() {
   const c = cur, k = c.shop, fresh = lotsOf(k, false), every = lotsOf(k, true);
   c.lots = c.all ? every : fresh;
   $('xRange').innerHTML = `<div class="chips"><label><input type="radio" name="range" value="" ${c.all ? '' : 'checked'}><span>還沒匯出過 ${fresh.length}</span></label><label><input type="radio" name="range" value="1" ${c.all ? 'checked' : ''}><span>全部在庫 ${every.length}</span></label></div>`;
-  $('xLots').innerHTML = c.lots.map((l, i) => `<li class="lot"><input type="checkbox" data-lot="${i}" ${c.off.has(l.id) ? '' : 'checked'} aria-label="匯出這件">${thumb(l.it.jan)}
+  $('xLots').innerHTML = c.lots.map((l, i) => `<li class="lot"><input type="checkbox" data-lot="${i}" ${c.off.has(l.id) ? '' : 'checked'} aria-label="匯出這件">${thumb(l.it.jan, false, l.it)}
     <div><b>${esc(sellName(l.it, k) || l.it.jan || '無條碼')}</b><small>${l.qty} 件　${esc(l.it.cond)}　${l.photos.length ? '照片 ' + l.photos.length + ' 張' : '沒有照片'}</small><small class="why" id="why${i}">${esc(whyNot(l, k))}</small></div>
     <input class="field" data-price="${i}" inputmode="decimal" value="${esc(l.it.price)}" placeholder="${l.it.used ? '二手 ' + Math.round(l.it.used) : '開價'}" aria-label="開價" autocomplete="off"></li>`).join('')
     || `<li class="empty"><b>${every.length ? '在庫的都匯出過了' : '沒有在庫商品'}</b>${every.length ? '要重新匯出，選「全部在庫」' : ''}</li>`;
@@ -1576,6 +1732,12 @@ form.addEventListener('submit', e => {
   else if (cur.kind === 'export') doExport();
   else if (cur.kind === 'pick') { const s = $('f_style').value.trim(); if (!s) return fail('請輸入款式，或點上面的選項', 'f_style'); pick(s); }
   else if (cur.kind === 'preset') { const d = readForm(); S.preset = d; store.set('preset', d); S.autoPhoto = $('f_auto').checked; store.set('autoPhoto', S.autoPhoto); close(); renderScan(); }
+  else if (cur.kind === 'bind') {
+    const raw = $('f_jan').value.trim(), jan = validJan(raw), id = cur.id;
+    if (raw && !jan) return fail('條碼不正確，請核對數字', 'f_jan');
+    if (!raw && !item(id).jan) return fail('請輸入條碼，或用相機掃', 'f_jan');
+    close(); bindTo(id, jan);
+  }
   else if (cur.kind === 'manual') {
     const jan = validJan($('f_jan').value);
     if (!jan) return fail('條碼不正確，請核對數字', 'f_jan');
@@ -1583,7 +1745,7 @@ form.addEventListener('submit', e => {
   } else if (cur.kind === 'pin') { S.pin = $('f_pin').value.trim(); store.set('pin', S.pin); close(); boot(); }
   else close();
 });
-form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'f_q') { e.preventDefault(); if (!e.isComposing) findByName(); } // 在找的欄位按 Enter 是搜尋，不是存檔
+form.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'f_q' || e.target.id === 'f_same')) { e.preventDefault(); if (!e.isComposing && e.target.id === 'f_q') findByName(); } // 在找的欄位按 Enter 是搜尋，不是存檔
   if (e.key === 'Enter' && e.target.dataset.price) { e.preventDefault(); e.target.blur(); } });
 form.addEventListener('change', e => {
   const t = e.target;
@@ -1594,6 +1756,7 @@ form.addEventListener('change', e => {
 });
 form.addEventListener('input', e => {
   if (!cur) return;
+  if (e.target.id === 'f_same') return findSame();
   if (cur.touched && PF.includes(e.target.name)) cur.touched[e.target.name] = true;
   if (cur.kind === 'item' && e.target.name === 'styleChip') { $('f_style').value = e.target.value; onProduct(cur.jan); }
   if (cur.kind === 'item' && e.target.name === 'style') {
@@ -1628,13 +1791,13 @@ function renderScan() {
   document.querySelectorAll('[data-act=mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === S.mode));
   $('todayQty').textContent = sum(list, x => x.qty);
   $('todayRows').textContent = list.length ? list.length + ' 筆' : '';
-  $('todayList').innerHTML = list.slice(0, 40).map(x => `<li class="row" data-act="edit" data-id="${x.id}">${thumb(x.jan)}<div>${nameOf(x)}<div class="meta">${tags(x)}</div></div><div class="count"><span class="num">${x.qty}</span><small>件</small></div></li>`).join('')
+  $('todayList').innerHTML = list.slice(0, 40).map(x => `<li class="row" data-act="edit" data-id="${x.id}">${thumb(x.jan, false, x)}<div>${nameOf(x)}<div class="meta">${tags(x)}</div></div><div class="count"><span class="num">${x.qty}</span><small>件</small></div></li>`).join('')
     || `<li class="empty"><b>今天還沒有建檔</b>${S.mode === 'fast' ? '連續掃：一掃就存，同款再掃一次數量加一' : '逐件填：掃到後選狀態、缺件，再存檔'}</li>`;
 }
 
 const FILTERS = {
   all: ['全部', () => true], check: ['待確認', x => !x.ok], left: ['在庫', x => x.left > 0], miss: ['缺件／問題', x => x.miss || /缺|零件/.test(x.cond)],
-  noname: ['待補品名', x => !title(x)], onsale: ['上架中', x => x.state === '上架中'], keep: ['收藏中', x => x.state === '收藏中'], noprice: ['未開價', x => x.left > 0 && x.price === ''], gone: ['已售完', x => x.left <= 0]
+  noname: ['待補品名', x => !title(x)], onsale: ['上架中', x => x.state === '上架中'], dup: ['可能重複', maybeDup], img: ['圖片待確認', x => x.img && autoImg(x)], keep: ['收藏中', x => x.state === '收藏中'], noprice: ['未開價', x => x.left > 0 && x.price === ''], gone: ['已售完', x => x.left <= 0]
 };
 function stockList() {
   const words = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -1655,13 +1818,14 @@ function renderStock() {
   $('tabs').innerHTML = Object.keys(FILTERS).map(k => `<button type="button" data-act="filter" data-v="${k}" aria-pressed="${S.filter === k}">${FILTERS[k][0]} ${it.filter(FILTERS[k][1]).length}</button>`).join('');
 
   const list = stockList();
-  $('stockList').innerHTML = list.slice(0, S.limit).map(x => `<li class="row stock-row ${x.left <= 0 ? 'gone' : ''}" data-act="edit" data-id="${x.id}">${thumb(x.jan)}
+  $('stockList').innerHTML = list.slice(0, S.limit).map(x => `<li class="row stock-row ${x.left <= 0 ? 'gone' : ''}" data-act="edit" data-id="${x.id}">${thumb(x.jan, false, x)}
     <div>${nameOf(x)}<div class="meta"><span class="num" style="font-size:15px">${esc(x.jan || '無條碼')}</span>${x.release ? `<span>${esc(x.release)} 發售</span>` : ''}${tags(x)}</div></div>
     <div class="count"><span class="num">${x.left}</span><small>${x.sold ? '在庫／共 ' + x.qty : '在庫'}</small></div>
     <div class="act"><dl class="px">${[['建議', x.msrp], ['二手', x.used], ['開價', x.price], ['售出', x.sold ? x.revenue : '']].map(([k, v]) => `<div${k === '售出' && v !== '' ? ' class="got"' : ''}><dt>${k}</dt><dd>${v === '' || v == null ? '–' : money(v)}</dd></div>`).join('')}</dl>
     ${x.left > 0 ? `<button type="button" class="btn small" data-act="sell" data-id="${x.id}">售出</button>` : ''}</div></li>`).join('')
     || `<li class="empty"><b>${it.length ? '沒有符合的商品' : '還沒有庫存'}</b>${it.length ? '換個關鍵字或篩選' : '到「掃描」建立第一件'}</li>`;
   $('more').hidden = list.length <= S.limit;
+  drawFill();
 }
 
 function renderSales() {
@@ -1671,7 +1835,7 @@ function renderSales() {
   const all = S.sales.length ? `<div class="grand"><span>總售出金額</span><b>${money(sum(S.sales, s => s.amount))}</b><small>共 ${sum(S.sales, s => s.qty)} 件</small></div>` : '';
   $('salesList').innerHTML = all + Object.keys(g).map(k => `<div class="month"><h2>${k}</h2><span>${sum(g[k], s => s.qty)} 件</span><b>${money(sum(g[k], s => s.amount))}</b></div><ul>${g[k].map(s => {
     const it = byId[s.item], gain = it && it.cost !== '' ? s.amount - s.qty * it.cost : null;
-    return `<li class="row" data-act="editSale" data-id="${s.id}">${thumb(s.jan)}<div><button type="button" class="name">${esc(s.name || s.jan || '未命名')}</button><div class="meta"><span>${day(s.at)}</span><span>${s.qty} 件</span><span>${esc(s.channel)}</span>${s.note ? `<span>${esc(s.note)}</span>` : ''}</div></div><div class="count"><span class="num">${money(s.amount)}</span>${gain == null ? '' : `<small>毛利 ${money(gain).replace('$-', '-$')}</small>`}</div></li>`;
+    return `<li class="row" data-act="editSale" data-id="${s.id}">${thumb(s.jan, false, it)}<div><button type="button" class="name">${esc(s.name || s.jan || '未命名')}</button><div class="meta"><span>${day(s.at)}</span><span>${s.qty} 件</span><span>${esc(s.channel)}</span>${s.note ? `<span>${esc(s.note)}</span>` : ''}</div></div><div class="count"><span class="num">${money(s.amount)}</span>${gain == null ? '' : `<small>毛利 ${money(gain).replace('$-', '-$')}</small>`}</div></li>`;
   }).join('')}</ul>`).join('') + (S.sales.length ? '' : '<div class="empty"><b>還沒有銷售紀錄</b>在「庫存」按售出，填入售出價和日期</div>');
 }
 function renderAll() { ({ scan: renderScan, stock: renderStock, sales: renderSales })[S.view](); }
@@ -1728,6 +1892,10 @@ const ACT = {
   alt: b => { $('f_name').value = b.textContent; cur.touched.name = true; toast('日文品名已更換'); },
   export: b => openExport(b.dataset.v), tplPick: () => $('tplFile').click(),
   usedPrice: b => confirmTwice(b, () => { cur.lots.forEach(l => { if (!(l.it.price > 0) && l.it.used > 0) setPrice(l, Math.round(l.it.used)); }); drawLots(); }, '確定填入？', b.textContent),
+  bind: openBind, bindStop: () => { S.bind = null; drawBind(); },
+  bindScan: () => { S.bind = cur.id; close(); go('scan'); drawBind(); if (cam.photo) $('file').click(); else if (!cam.on) startCam(); },
+  sameAs: b => { const c = cur, to = b.dataset.v; confirmTwice(b.querySelector('small'), () => { close(); bindTo(to, c.jan, c.id, c.photos); }, '再點一次，確定是同一件', b.querySelector('small').textContent); },
+  fillImg: fillImages, imgOk: () => { setImg(cur.img, cur.imgSrc.replace(/^自動：/, '')); toast('已確認圖片'); }, imgNo: () => { setImg('', '不用圖片'); toast('已移除圖片'); },
   find: findByName, hit: useHit, openFind: () => { cur.finding = true; onProduct(cur.jan); $('f_q').focus(); },
   diag: openDiag, camHelp: openCamHelp, link: openLink,
   camRetry: () => { close(); if (S.view !== 'scan') go('scan'); startCam(); },
