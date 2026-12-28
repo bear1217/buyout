@@ -36,6 +36,7 @@ ul { list-style: none; padding: 0; }
 #app { height: 100vh; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) var(--nav) / minmax(0, 1fr); }
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--paper); border-bottom: 1px solid var(--line); min-height: 52px; }
 header h1 { font-size: 17px; font-weight: 700; margin-right: auto; white-space: nowrap; }
+.who { flex: none; padding: 1px 8px; border-radius: var(--r); background: var(--ink); color: #fff; font: 600 17px/1.4 var(--num); }
 .sync { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--mute); min-height: 36px; padding: 0 4px; white-space: nowrap; }
 .sync::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
 .sync[data-s=busy]::before { background: #d99a1c; }
@@ -268,6 +269,7 @@ details[open] summary::before { content: "－"; }
 <div id="app">
   <header>
     <h1 id="title">掃描建檔</h1>
+    <b class="who" id="who" hidden></b>
     <button type="button" class="btn small" data-act="diag">檢查</button>
     <button class="sync" id="sync" data-act="refresh" data-s="busy" aria-live="polite">載入中</button>
   </header>
@@ -336,7 +338,7 @@ details[open] summary::before { content: "－"; }
 <div id="toast" role="status" hidden></div>
 
 <script>
-(function () {
+function main(HASH) {
 'use strict';
 
 /* ═════════ 基本工具 ═════════ */
@@ -347,9 +349,13 @@ const money = n => '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
 const numOr = v => { const s = String(v == null ? '' : v).replace(/[,\s$]/g, ''); return s === '' || isNaN(s) || +s < 0 ? '' : +s; };
 const sum = (a, f) => a.reduce((n, x) => n + (Number(f(x)) || 0), 0);
 const midnight = () => new Date().setHours(0, 0, 0, 0);
+/* 網址結尾 #1、#2、#3… 是不同使用者，各存各的頁簽；沒有加 # 就是原本的帳本。 */
+const USER = (String(HASH || '').match(/^#0*([1-9]\d{0,2})(?:&|$)/) || [])[1] || '';
+const SHARED = ['api', 'pin', 'zoom', 'photoMode']; // 連線與相機設定整支手機共用，其餘每位使用者分開存
+const slot = k => 'shf.' + (USER && !SHARED.includes(k) ? 'u' + USER + '.' : '') + k;
 const store = {
-  get(k, d) { try { const v = localStorage.getItem('shf.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem('shf.' + k, JSON.stringify(v)); } catch (e) {} }
+  get(k, d) { try { const v = localStorage.getItem(slot(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(slot(k), JSON.stringify(v)); } catch (e) {} }
 };
 const BOX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6zM9 7h6v7H9z"/></svg>';
 const X = '<button type="button" class="x" data-act="close" aria-label="關閉"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button>';
@@ -359,7 +365,7 @@ const DEFAULTS = {
   misses: ['缺手型', '缺頭雕', '缺特效件', '缺武器', '缺支架', '缺說明書', '盒損', '關節鬆', '掉漆'],
   channels: ['現場', '其他'], locs: []
 };
-const VERSION = 7; // 要和 Code.gs 相同
+const VERSION = 8; // 要和 Code.gs 相同
 const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
@@ -386,17 +392,29 @@ async function callOutside(fn, args) {
   let text;
   try {
     // 純文字內容、不帶登入資訊：瀏覽器才不會擋，也不受登入多個 Google 帳號影響
-    const r = await fetch(S.api, { method: 'POST', body: JSON.stringify({ pin: S.pin, fn, args }), credentials: 'omit', signal: stop.signal });
+    const r = await fetch(S.api, { method: 'POST', body: JSON.stringify({ pin: S.pin, user: USER, fn, args }), credentials: 'omit', signal: stop.signal });
     text = await r.text();
   } catch (e) { throw new Error(stop.signal.aborted ? 'TIMEOUT' : 'NO_LINK'); }
   finally { clearTimeout(t); }
   let j;
   try { j = JSON.parse(text); } catch (e) { throw new Error(/doPost/.test(text) ? 'NO_POST' : 'NO_LINK'); }
+  return unwrap(j);
+}
+/** 後端要回報「這次用的是哪位使用者的頁簽」，對不上就不採用。 */
+function unwrap(j) {
   if (!j.ok) throw new Error(j.error);
+  if (USER && String(j.user) !== USER) throw new Error('NO_USER');
   return j.data;
 }
 
-function call(fn, args) {
+/** 有指定使用者時，先用不會寫入的 ver 確認後端會分頁簽，才送出其他動作，避免寫進別人的帳本。 */
+let checked = null;
+async function call(fn, args) {
+  const to = S.api || 'gas';
+  if (USER && checked !== to) { await send('ver'); checked = to; }
+  return send(fn, args);
+}
+function send(fn, args) {
   if (!inGas()) return callOutside(fn, args);
   return new Promise((ok, no) => {
     const t = setTimeout(() => no(new Error('TIMEOUT')), 70000);
@@ -405,11 +423,10 @@ function call(fn, args) {
     g
       .withSuccessHandler(r => {
         clearTimeout(t);
-        const j = JSON.parse(r);
-        j.ok ? ok(j.data) : no(new Error(j.error));
+        try { ok(unwrap(JSON.parse(r))); } catch (e) { no(e); }
       })
       .withFailureHandler(e => { clearTimeout(t); no(e); })
-      .api(JSON.stringify({ pin: S.pin, fn, args }));
+      .api(JSON.stringify({ pin: S.pin, user: USER, fn, args }));
   });
 }
 
@@ -420,6 +437,7 @@ function explain(e) {
   if (m === 'NO_URL') return '還沒連到你的帳本，請先填部署網址和通行碼。';
   if (m === 'NO_LINK') return S.loaded ? '連線中斷，請確認網路後再試一次。' : '連不到 Apps Script。請確認：網址正確、Code.gs 已換新版並用「新版本」部署、存取權是「所有人」。';
   if (m === 'NO_POST') return 'Code.gs 是舊版，還不能從這個網頁連線。請貼上新版，再用「新版本」重新部署。';
+  if (m === 'NO_USER') return 'Code.gs 還不會依使用者分頁簽，所以 #' + USER + ' 的資料先留在手機、不會上傳。請更新 Code.gs，再用「新版本」重新部署。';
   if (m === 'NO_API') return '找不到後端程式。請確認 Code.gs 已完整貼上並存檔，再用「新版本」重新部署。';
   if (m === 'TIMEOUT') return '等太久沒有回應，網路可能不穩，請再試一次。';
   if (m === 'BUSY') return '試算表正在忙，請幾秒後再試。';
@@ -521,7 +539,7 @@ function status() {
 let shots = [], sending = false; // {pid, id, data}
 const idb = new Promise(ok => {
   try {
-    const q = indexedDB.open('shf', 1);
+    const q = indexedDB.open(USER ? 'shf.u' + USER : 'shf', 1);
     q.onupgradeneeded = () => q.result.createObjectStore('shots', { keyPath: 'pid' });
     q.onsuccess = () => ok(q.result); q.onerror = () => ok(null);
   } catch (e) { ok(null); }
@@ -1205,7 +1223,7 @@ function askPin() {
 }
 /* ── 放在外部網站時：填一次部署網址和通行碼 ── */
 function openLink() {
-  const first = !S.api, url = S.api || execUrl('script.google.com/s/' + (location.hash.match(/^#k=([\w-]+)$/) || [])[1] + '/exec');
+  const first = !S.api, url = S.api || execUrl('script.google.com/s/' + (String(HASH).match(/[#&]k=([\w-]+)$/) || [])[1] + '/exec');
   show({ kind: 'link', lock: first }, `${first ? '<div class="dh"><h2>連到你的帳本</h2></div>' : head('連線設定')}<div class="db">
     <div class="f">${input('api', 'Apps Script 網址', url, 'inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/…/exec"')}<p class="hint">就是你原本開帳本的那個網址，結尾是 /exec</p></div>
     <div class="f">${input('pin', '通行碼', S.pin, 'type="password"')}<p class="hint">在試算表選單「SHF 帳本 → 設定通行碼」設的那一組</p></div>
@@ -1226,7 +1244,7 @@ async function saveLink() {
     return fail({ BAD_PIN: '通行碼不正確', NO_PIN: '試算表還沒設定通行碼。請到試算表選單「SHF 帳本 → 設定通行碼」設定後再試。', PIN_LOCKED: '通行碼錯誤次數過多，請 10 分鐘後再試。' }[e.message] || explain(e));
   }
   store.set('api', api); store.set('pin', pin);
-  history.replaceState(null, '', '#k=' + execId(api)); // 加到主畫面時，圖示會記得是哪個帳本
+  history.replaceState(null, '', '#' + (USER ? USER + '&' : '') + 'k=' + execId(api)); // 加到主畫面時，圖示會記得是哪個帳本
   offline = false; retry = 0;
   if (cur === me) close();
   boot().then(sendPhotos);
@@ -1727,6 +1745,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ═════════ 啟動 ═════════ */
+if (USER) { $('who').textContent = '#' + USER; $('who').hidden = false; document.title += ' #' + USER; }
+window.addEventListener('hashchange', () => { if (!inGas()) location.reload(); }); // 換 # 就是換使用者，整頁重新載入
 const cache = store.get('cache', null);
 if (cache) setData(cache);
 cam.photo = camBlocked() || store.get('photoMode', false);
@@ -1735,7 +1755,10 @@ if (cam.photo) watchPermission();
 initDecoder();
 go('scan');
 boot().then(loadShots);
-})();
+}
+/* 網址的 # 決定是哪位使用者。放在 Apps Script 裡時，要跟外層網頁拿網址。 */
+if (window.google && google.script && google.script.url) google.script.url.getLocation(l => main('#' + (l.hash || '')));
+else main(location.hash);
 </script>
 </body>
 </html>
