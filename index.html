@@ -350,7 +350,7 @@ const numOr = v => { const s = String(v == null ? '' : v).replace(/[,\s$]/g, '')
 const sum = (a, f) => a.reduce((n, x) => n + (Number(f(x)) || 0), 0);
 const midnight = () => new Date().setHours(0, 0, 0, 0);
 /* 網址結尾 #1、#2、#3… 是不同使用者，各存各的頁簽；沒有加 # 就是原本的帳本。 */
-const USER = (String(HASH || '').match(/^#0*([1-9]\d{0,2})(?:&|$)/) || [])[1] || '';
+const USER = (String(HASH || '').match(/^#0*([1-9]\d*)(?:&|$)/) || [])[1] || '';
 const SHARED = ['api', 'pin', 'zoom', 'photoMode']; // 連線與相機設定整支手機共用，其餘每位使用者分開存
 const slot = k => 'shf.' + (USER && !SHARED.includes(k) ? 'u' + USER + '.' : '') + k;
 const store = {
@@ -365,7 +365,7 @@ const DEFAULTS = {
   misses: ['缺手型', '缺頭雕', '缺特效件', '缺武器', '缺支架', '缺說明書', '盒損', '關節鬆', '掉漆'],
   channels: ['現場', '其他'], locs: []
 };
-const VERSION = 8; // 要和 Code.gs 相同
+const VERSION = 9; // 要和 Code.gs 相同
 const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
@@ -1385,10 +1385,18 @@ function lotsOf(k, all) {
   });
   return [...m.values()].map(l => ({ id: l[0].id, it: l[0], items: l, qty: sum(l, x => x.left), photos: l.flatMap(photoIds) }));
 }
+/** 5 碼辨識代碼：訂單信裡帶得回來，後端才知道賣的是哪一批。和 Code.gs 的 codeOf_ 同規則。 */
+function codeOf(id) {
+  let h = 2166136261, s = '';
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = (h ^ (h >>> 13)) >>> 0;
+  for (let n = 0; n < 5; n++) { s += 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[h & 31]; h >>>= 5; }
+  return s;
+}
 /** 二手、缺件的直接寫在品名上，名字太長時截名字、不截狀態；蝦皮規定至少 10 個字，太短才補。 */
-function sellName(x, k) {
+function sellName(x, k, code) {
   if (!title(x)) return '';
-  const one = a => a.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(), tail = one([x.style, isNew(x) ? '' : '二手', isNew(x) ? '' : x.cond, isNew(x) ? '' : x.miss]).slice(0, 34);
+  const one = a => a.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(), tail = one([x.style, isNew(x) ? '' : '二手', isNew(x) ? '' : x.cond, isNew(x) ? '' : x.miss]).slice(0, 34) + (code ? ' ' + code : '');
   let s = one([title(x).slice(0, 59 - tail.length), tail]);
   if (k === 'shopee' && s.length < 10) s = one([s, isNew(x) ? x.cond : '', '現貨']);
   return k === 'myship' ? wide(s) : s;
@@ -1407,10 +1415,10 @@ function sellRow(l, k, o, bad) {
   const x = l.it, pics = o.photos ? l.photos.filter(f => !bad.includes(f)).slice(0, SHOPS[k].photos).map(SHOPS[k].url) : [], price = String(Math.round(x.price));
   if (k === 'myship') return {
     商品名稱: sellName(x, k), 商品圖片: pics.join('\n'), 商品描述: sellText(x, o.tail).replace(/</g, '＜').replace(/>/g, '＞').slice(0, 1900),
-    規格: wide((x.style || x.cond || '單一款式').replace(/[,\-\s]+/g, ' ').trim()).slice(0, 25), 數量: String(Math.min(l.qty, 99999)), 價格: price, 商品狀態: isNew(x) ? '新品' : '二手'
+    規格: wide((x.style || x.cond || '單一款式').replace(/[,\-\s]+/g, ' ').trim()).slice(0, o.code ? 19 : 25).trim() + (o.code ? ' ' + codeOf(l.id) : ''), 數量: String(Math.min(l.qty, 99999)), 價格: price, 商品狀態: isNew(x) ? '新品' : '二手'
   };
   const d = {
-    ps_category: o.cat ? Number(o.cat) : '', ps_product_name: sellName(x, k), ps_product_description: sellText(x, o.tail).slice(0, 3000), ps_sku_parent_short: (x.jan || 'SHF') + '-' + l.id.slice(-6),
+    ps_category: o.cat ? Number(o.cat) : '', ps_product_name: sellName(x, k, o.code && codeOf(l.id)), ps_product_description: sellText(x, o.tail).slice(0, 3000), ps_sku_parent_short: (x.jan || 'SHF') + '-' + l.id.slice(-6),
     ps_price: price, ps_stock: l.qty, ps_gtin_code: /^\d{8,14}$/.test(x.jan) ? x.jan : '', ps_item_cover_image: pics[0], ps_weight: o.kg, ps_length: o.size[0], ps_width: o.size[1], ps_height: o.size[2]
   };
   pics.slice(1).forEach((u, i) => { d['ps_item_image_' + (i + 1)] = u; });
@@ -1422,10 +1430,11 @@ function sellRow(l, k, o, bad) {
 const books = {}; // 這次開網頁讀過的範本
 const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
 function openExport(k) {
-  const shop = SHOPS[k], o = Object.assign({ tail: '', photos: false, cat: '101385', ways: null, kg: '', size: ['', '', ''] }, store.get('shop_' + k, {}));
+  const shop = SHOPS[k], o = Object.assign({ tail: '', photos: false, code: true, cat: '101385', ways: null, kg: '', size: ['', '', ''] }, store.get('shop_' + k, {}));
   show({ kind: 'export', shop: k, o, all: false, off: new Set(), book: null, lots: [] }, `${head('下載' + shop.name + '上架檔')}<div class="db">
     <div id="xTpl"></div>
     <label class="check"><input type="checkbox" id="xPhotos" ${o.photos ? 'checked' : ''}><span>放上實物照。這次匯出的照片會變成「知道連結的人都能看」，${shop.name}才抓得到<span id="xCount"></span></span></label>
+    <label class="check"><input type="checkbox" id="xCode" ${o.code ? 'checked' : ''}><span>${k === 'shopee' ? '商品名稱' : '規格'}最後加上 5 碼辨識代碼。買家看得到，訂單信自動扣庫存時才對得準</span></label>
     <details id="xMore"><summary>${k === 'shopee' ? '配送方式、分類、包裹、' : ''}共用說明</summary><div class="grid">
       ${k === 'shopee' ? `<div id="xWays"></div><div class="f"><label for="xCat">分類</label><select class="field" id="xCat">${CATS.map(c => `<option value="${c[0]}" ${c[0] === o.cat ? 'selected' : ''}>${c[1]}</option>`).join('')}</select></div>
       <div class="two">${input('kg', '重量（公斤，可不填）', o.kg, 'inputmode="decimal" placeholder="0.5"')}${input('size', '長×寬×高（公分，可不填）', o.size.filter(Boolean).join('x'), 'placeholder="20x16x8"')}</div>` : ''}
@@ -1484,7 +1493,7 @@ function countLots() {
 }
 function setPrice(l, v) { l.items.forEach(x => { if (x.price !== v) commit({ t: 'edit', id: x.id, d: { price: v } }); }); }
 function readShop() {
-  const c = cur, o = { tail: $('xTail').value.trim(), photos: $('xPhotos').checked, cat: '', ways: null, kg: '', size: ['', '', ''] };
+  const c = cur, o = { tail: $('xTail').value.trim(), photos: $('xPhotos').checked, code: $('xCode').checked, cat: '', ways: null, kg: '', size: ['', '', ''] };
   if (c.shop === 'shopee') {
     o.cat = $('xCat').value; o.ways = [...form.querySelectorAll('[name=way]:checked')].map(x => x.value); o.kg = String(numOr($('f_kg').value));
     const s = $('f_size').value.split(/[^\d.]+/).filter(Boolean);
