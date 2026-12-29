@@ -229,6 +229,17 @@ details[open] summary::before { content: "－"; }
 .find { display: grid; gap: 8px; }
 .find .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .hits { display: grid; gap: 6px; }
+.fb { display: grid; gap: 10px; padding: 14px 0; border-block: 1px solid var(--line); }
+.fb .hint { margin: 0; }
+.fb .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.fbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fbs a { display: grid; place-items: center; padding: 4px 6px; font-size: 14px; line-height: 1.3; color: var(--ink); text-decoration: none; text-align: center; white-space: normal; }
+.seen { display: flex; flex-wrap: wrap; gap: 8px; }
+.seen button { min-height: 44px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border: 1px solid #aeb5be; border-radius: var(--r); font: 600 18px/1 var(--num); }
+.seen span, .seen small { font-size: 13px; color: var(--mute); }
+.fb .chips { margin-bottom: 8px; }
+.mid { margin-top: 8px; font-size: 15px; }
+.mid b { font: 700 24px/1 var(--num); }
 .hits button { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; min-height: 76px; padding: 6px 12px 6px 6px; text-align: left; border: 1px solid var(--line); border-radius: var(--r); }
 .hits button:disabled { opacity: .5; }
 .hits .thumb { width: 64px; height: 64px; }
@@ -371,8 +382,9 @@ const DEFAULTS = {
   channels: ['現場', '其他'], locs: [],
   states: ['未上架', '上架中', '售出', '收藏中', '未到貨', '贈品'], brands: [], kinds: []
 };
-const VERSION = 11; // 要和 Code.gs 相同
-const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used']; // 同條碼共用的商品資料
+const VERSION = 12; // 要和 Code.gs 相同
+const PF = ['zh', 'name', 'model', 'release', 'msrp', 'used', 'basis']; // 同條碼共用的商品資料
+const perStyle = k => k === 'used' || k === 'basis'; // 有分款時改成只跟同款共用
 const title = x => x.zh || x.name || '';
 const fullName = x => title(x) + (x.style ? '（' + x.style + '）' : '');
 const S = {
@@ -642,7 +654,7 @@ function applyLocal(op) {
     if (item(op.id)) return;
     const p = S.products[op.d.jan] || {};
     const it = Object.assign({ style: '', miss: '', note: '', loc: '', cost: '', price: '', state: '未上架' }, op.d, { id: op.id });
-    PF.forEach(k => { it[k] = it[k] || (k === 'used' && it.style ? '' : p[k]) || ''; });
+    PF.forEach(k => { it[k] = it[k] || (perStyle(k) && it.style ? '' : p[k]) || ''; });
     S.items.push(it); shareUsed(it, '', 'used' in op.d); total(it);
   } else if (op.t === 'edit') {
     const it = item(op.id); if (!it) return;
@@ -682,11 +694,11 @@ function bindLocal(it, jan) {
   it.jan = jan;
   if (!jan) {
     it.zh = own || it.zh; it.note = note.replace(/；?原名：[^；]*/, '').replace(/^；/, '');
-    if (own) it.name = it.model = it.release = it.msrp = it.used = '';
+    if (own) it.name = it.model = it.release = it.msrp = it.used = it.basis = '';
     return;
   }
   if (!had && !own && it.zh && !(p && p.zh === it.zh)) it.note = [note, '原名：' + it.zh.replace(/；/g, '，')].filter(Boolean).join('；');
-  if (p) PF.forEach(k => { if (p[k] != null && p[k] !== '' && !(k === 'used' && it.style)) it[k] = p[k]; });
+  if (p) PF.forEach(k => { if (p[k] != null && p[k] !== '' && !(perStyle(k) && (it.style || !p.used))) it[k] = p[k]; });
   if (it.state === '未到貨') it.state = '未上架';
 }
 
@@ -756,25 +768,24 @@ function drawBind() {
 
 function putProduct(p) {
   const q = S.products[p.jan] = Object.assign({ zh: '', name: '', model: '', release: '', msrp: '', used: '', basis: '', img: '', ref: '' }, S.products[p.jan], p);
-  S.items.forEach(x => { if (x.jan === p.jan) PF.forEach(k => { if (k !== 'used' || !x.style) x[k] = q[k]; }); });
+  S.items.forEach(x => { if (x.jan === p.jan) PF.forEach(k => { if (!perStyle(k) || !x.style) x[k] = q[k]; }); });
   S.sales.forEach(x => { if (x.jan === p.jan) x.name = fullName({ zh: q.zh, name: q.name, style: (item(x.item) || {}).style }); });
 }
 
 /* ── 款式：同條碼底下再分款，二手價只跟同款共用 ── */
 const styles = jan => jan ? [...new Set(S.items.filter(x => x.jan === jan && x.style).sort((a, b) => b.at - a.at).map(x => x.style))] : [];
-/** 這件如果是 style 這一款，二手價該是多少（還沒手動填的時候）。 */
-function usedFor(jan, style, it) {
-  if (!style) return (S.products[jan] || {}).used;
-  if (it && it.style === style) return it.used;
-  const m = S.items.find(x => x.id !== (it && it.id) && x.jan === jan && x.style === style && x.used !== '');
-  return m ? m.used : it && it.style ? it.used : '';
+/** 這件如果是 style 這一款，二手價和依據該沿用哪一筆（還沒手動填的時候）。 */
+function priceFor(jan, style, it) {
+  if (!style) return S.products[jan] || {};
+  if (it && it.style === style) return it;
+  return S.items.find(x => x.id !== (it && it.id) && x.jan === jan && x.style === style && x.used !== '') || (it && it.style ? it : {});
 }
 function shareUsed(it, was, typed) { // 與後端 styleUsed_ 同規則
   if (!it.jan || (!it.style && !was)) return;
-  if (!it.style) { it.used = (S.products[it.jan] || {}).used || ''; return; }
+  if (!it.style) { const p = S.products[it.jan] || {}; it.used = p.used || ''; it.basis = p.basis || ''; return; }
   if (!typed && was === it.style) return;
-  const used = typed ? it.used : usedFor(it.jan, it.style, Object.assign({}, it, { style: was }));
-  S.items.forEach(x => { if (x.jan === it.jan && x.style === it.style) x.used = used; });
+  const { used = '', basis = '' } = typed ? it : priceFor(it.jan, it.style, Object.assign({}, it, { style: was }));
+  S.items.forEach(x => { if (x.jan === it.jan && x.style === it.style) Object.assign(x, { used, basis }); });
 }
 
 /* ── 品名查詢：排隊進行，不擋掃描 ── */
@@ -824,13 +835,14 @@ async function useHit(b) {
   try { p = await call('pick', { jan, hit: c.hits[Number(b.dataset.v)] }); }
   catch (e) { if (cur === c) { all.forEach(x => { x.disabled = false; }); b.querySelector('small').textContent = '沒有成功，請再按一次。' + explain(e); } return; }
   if (jan) {
-    S.queue = S.queue.map(o => o.t === 'product' && o.jan === jan ? Object.assign({}, o, { d: Object.fromEntries(Object.entries(o.d).filter(([k]) => k === 'msrp' || k === 'used')) }) : o);
+    S.queue = S.queue.map(o => o.t === 'product' && o.jan === jan ? Object.assign({}, o, { d: Object.fromEntries(Object.entries(o.d).filter(([k]) => k === 'msrp' || perStyle(k))) }) : o);
     store.set('queue', S.queue);
     delete missed[jan]; delete failed[jan]; merge(p); findPrice(jan, true); renderAll();
   }
   if (cur !== c) return;
-  ['zh', 'name', 'release', 'msrp'].concat(jan ? [] : 'used').forEach(k => { $('f_' + k).value = p[k] == null ? '' : p[k]; delete c.touched[k]; });
+  ['zh', 'name', 'release', 'msrp'].concat(jan ? [] : ['used', 'basis']).forEach(k => { $('f_' + k).value = p[k] == null ? '' : p[k]; delete c.touched[k]; });
   if (!jan && h.img) { c.img = h.img; c.imgSrc = (h.src || '') + '「' + (h.title || h.name || '').slice(0, 80) + '」'; }
+  if (!jan) c.seen = [];
   c.manual = c.finding = false; c.picked = true;
   onProduct(jan);
   toast('已帶入：' + title(p));
@@ -845,16 +857,16 @@ function drawFind(jan, p) {
 /* 台灣二手價查得比較慢，另外排一條隊 */
 const pricing = {};
 let priceChain = Promise.resolve();
-function findPrice(jan, force) {
+function findPrice(jan, force, over) { // over：連自己填的、社團查來的也換成露天行情
   const p = S.products[jan];
-  if (!p || !p.zh || pricing[jan] || (p.basis && !force)) return Promise.resolve();
+  if (!p || !p.zh || pricing[jan] || ((p.basis || p.used) && !force)) return Promise.resolve();
   pricing[jan] = true;
-  return priceChain = priceChain.then(() => call('price', { jan })).then(merge).catch(() => {}).then(() => { delete pricing[jan]; onProduct(jan); renderAll(); });
+  return priceChain = priceChain.then(() => call('price', over ? { jan, over } : { jan })).then(r => { if (r.none) toast('露天沒有這一款，保留原本的價錢'); delete r.none; merge(r); }).catch(() => {}).then(() => { delete pricing[jan]; onProduct(jan); renderAll(); });
 }
 function fillNames() {
   const jans = [...new Set(S.items.filter(x => x.jan && !title(x)).map(x => x.jan))];
   jans.slice(0, 15).forEach(j => lookup(j));
-  Object.keys(S.products).filter(j => !S.products[j].basis).slice(0, 10).forEach(j => findPrice(j));
+  Object.keys(S.products).filter(j => !S.products[j].basis && !S.products[j].used).slice(0, 10).forEach(j => findPrice(j));
 }
 
 /* ═════════ 條碼解碼 ═════════ */
@@ -1136,7 +1148,8 @@ function openItem(id, jan, photo) {
     ${input('seller', '賣家', it.seller || '', 'list="dl_seller"')}${list('seller')}</div></details>`;
   const src = isNew ? p : it;
   const facts = `<div class="grid"><div class="two">${input('release', '發售時間', src.release || '', 'placeholder="例：2018-10-27"')}${input('msrp', '建議售價（台幣）', src.msrp == null ? '' : src.msrp, 'inputmode="decimal"')}</div><p class="hint" id="pRate" style="margin-top:-12px"></p>
-    <div class="f">${input('used', '台灣二手價' + (it.style ? '（這一款）' : ''), src.used == null ? '' : src.used, 'inputmode="decimal"')}<p class="hint" id="pBasis"></p></div>
+    <div class="f">${input('used', '台灣二手價' + (it.style ? '（這一款）' : ''), src.used == null ? '' : src.used, 'inputmode="decimal"')}<input type="hidden" id="f_basis" name="basis" value="${esc(src.basis || '')}"><p class="hint" id="pBasis"></p></div>
+    ${FB}
     ${input('name', '日文品名', src.name || '')}${input('model', '品番', src.model || '')}</div>`;
   const hist = isNew ? [] : salesOf(id).sort((a, b) => b.at - a.at);
   show({ kind: 'item', img: it.img || '', imgSrc: it.imgSrc || '', id, jan: it.jan, name, touched: {}, photos: photo ? [photo] : [], check: !isNew && !it.ok }, `
@@ -1197,11 +1210,64 @@ function openSnap() {
   $('snap').scrollIntoView({ block: 'center' });
 }
 
+/* ── 查二手價：社團最準，其次蝦皮，都沒有才用自動查到的露天行情。
+   社團貼文只有成員看得到，蝦皮不讓程式查詢，所以這兩個只負責開好搜尋，價錢由使用者看了再填 ── */
+const GROUPS = [['442544722746915', 'SHF 交易討論'], ['939500866093957', '6吋&12吋玩具'], ['901979440160498', 'SHF 可動玩具']];
+const FROM = { 社團: '臉書社團', 蝦皮: '蝦皮' };
+const FB = `<div class="fb" id="pFb"><div class="f"><label for="f_fbq">查二手價</label><input class="field" id="f_fbq" autocomplete="off" maxlength="80" placeholder="要搜尋的名字"></div>
+    <div class="fbs">${GROUPS.map(([id, n]) => `<a class="btn" data-act="fb" data-v="${id}" data-from="社團" target="_blank" rel="noopener">${esc(n)}</a>`).join('')}<a class="btn" data-act="fb" data-from="蝦皮" target="_blank" rel="noopener">蝦皮</a></div>
+    <p class="hint">點了就會搜尋上面的名字，搜不到就少打幾個字。社團要先登入臉書，而且是成員。</p>
+    <div class="f"><label for="f_seen">看到的價錢</label>${chips('from', 'radio', Object.keys(FROM), '社團')}<div class="line"><input class="field" id="f_seen" inputmode="numeric" enterkeyhint="done" autocomplete="off" maxlength="120" placeholder="一次填一個，例：1350"><button type="button" class="btn" data-act="seen">加入</button></div></div>
+    <div id="pSeen" aria-live="polite"></div>
+    <p class="hint">有社團價就用社團價，沒有才用蝦皮，都沒填就用露天行情。</p></div>`;
+/** 賣家發文多半用短名字：拿掉 SHF 和符號，只留角色與版本；蝦皮什麼都賣，要加回 SHF 才找得準。 */
+function drawFb() {
+  const zh = $('f_zh').value;
+  if (!cur.fbq) $('f_fbq').value = (zh + ' ' + $('f_style').value).replace(/S\.?H\.?\s?F(iguarts)?(?![a-z])/ig, ' ').replace(/[-－–—_/／|()（）[\]【】「」]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const q = $('f_fbq').value.trim(), sp = q && (/S\.?H\.?\s?F/i.test(zh) && !/shf/i.test(q) ? 'SHF ' : '') + q + (/二手/.test(q) ? '' : ' 二手');
+  form.querySelectorAll('.fbs a').forEach(a => {
+    a.dataset.q = a.dataset.v ? q : sp;
+    a.href = a.dataset.v ? 'https://www.facebook.com/groups/' + a.dataset.v + '/' + (q ? 'search/?q=' + encodeURIComponent(q) : '') : 'https://shopee.tw/' + (q ? 'search?keyword=' + encodeURIComponent(sp) : '');
+  });
+}
+/** 「1,350」「$1350元」「1200 1350 1500」都看得懂。 */
+const readPrices = s => (s.normalize('NFKC').replace(/(^|[^\d,])(\d{1,2}),(\d{3})(?!\d)/g, '$1$2$3').replace(/\.\d{1,2}(?!\d)/g, '').match(/\d+/g) || []).map(Number).filter(n => n > 0 && n < 1e6);
+function median(l) { const a = l.slice().sort((x, y) => x - y), h = a.length >> 1; return a.length % 2 ? a[h] : Math.round((a[h - 1] + a[h]) / 2); }
+const seenFrom = s => (cur.seen || []).filter(x => x.s === s).map(x => x.n);
+/** 這一款已經存好的社團價；蝦皮價不會直接蓋掉它。 */
+function savedGroup() {
+  const it = cur.id ? item(cur.id) : null, p = cur.jan ? priceFor(cur.jan, $('f_style').value.trim(), it) : it || {};
+  return /^臉書社團/.test(p.basis || '') && p.used ? p : null;
+}
+function takeSeen() {
+  const el = $('f_seen'), l = el ? readPrices(el.value) : [];
+  if (!l.length) return false;
+  const s = form.querySelector('[name=from]:checked').value;
+  cur.seen = (cur.seen || []).concat(l.map(n => ({ n, s }))).slice(0, 30); el.value = '';
+  putSeen();
+  return true;
+}
+function putSeen() {
+  const fb = seenFrom('社團'), sp = seenFrom('蝦皮'), l = fb.length ? fb : savedGroup() && !cur.useShop ? [] : sp;
+  if (l.length) {
+    $('f_used').value = median(l);
+    $('f_basis').value = `${FROM[fb.length ? '社團' : '蝦皮']} ${l.length} 筆${l.length > 1 ? '中間價' : ''}，${day(Date.now())} 查（${l.join('、')}）` + (fb.length && sp.length ? `；蝦皮 ${sp.length} 筆${sp.length > 1 ? '中間價' : ''} ${money(median(sp))}` : '');
+  }
+  cur.touched.used = l.length > 0; // 全部刪掉就回到原本的價錢
+  if (!l.length && !cur.jan) { const it = cur.id ? item(cur.id) : {}; $('f_used').value = it.used || ''; $('f_basis').value = it.basis || ''; }
+  onProduct(cur.jan);
+}
+function drawSeen() {
+  const l = cur.seen || [], fb = seenFrom('社團'), sp = seenFrom('蝦皮'), old = !fb.length && sp.length && !cur.useShop && savedGroup(), use = fb.length ? fb : sp;
+  $('pSeen').innerHTML = l.length ? `<div class="seen">${l.map((x, i) => `<button type="button" data-act="unseen" data-v="${i}" aria-label="移除${x.s} ${x.n}"><small>${x.s}</small>${money(x.n)}<span aria-hidden="true">✕</span></button>`).join('')}</div>
+    <p class="mid">${fb.length ? '社團' : '蝦皮'}${use.length > 1 ? '中間價' : '價'} <b>${money(median(use))}</b>${old ? `。這一款已經有社團價 ${money(old.used)}，先照社團價。<button type="button" class="alt-link" data-act="useShop">改用蝦皮價</button>` : '，已填入台灣二手價'}</p>` : '';
+}
+
 /** 剛掃到的商品：搜尋中 → 直接顯示查到的資料；真的查不到才請使用者輸入。 */
 function drawAuto(jan, p) {
   const box = $('pAuto'), ta = $('f_zh'), hint = $('pHint');
   if (cur.id || !jan || cur.manual) { box.hidden = true; ta.hidden = hint.hidden = false; return; }
-  const name = ta.value || p.zh || p.name, busy = !!looking[jan], style = $('f_style').value.trim(), used = style ? $('f_used').value : p.used;
+  const name = ta.value || p.zh || p.name, busy = !!looking[jan], style = $('f_style').value.trim(), used = style || cur.touched.used ? $('f_used').value : p.used;
   const web = `<a href="https://www.google.com/search?q=${jan}" target="_blank" rel="noopener">用 Google 找</a>`;
   const again = '<button type="button" class="alt-link" data-act="relook">再搜尋一次</button>';
   const fact = (k, v, wait) => `<div><dt>${k}</dt><dd>${v ? esc(v) : wait ? '<i class="sk"></i>' : '–'}</dd></div>`;
@@ -1209,7 +1275,7 @@ function drawAuto(jan, p) {
   ta.hidden = busy || !!name || !!failed[jan];
   if (busy) box.innerHTML = '<p class="found">自動搜尋中</p><i class="sk"></i><i class="sk half"></i><p class="hint">可以先選下面的狀態，資料會自己填上</p>';
   else if (name) box.innerHTML = `<p class="found">${esc(name)}</p><dl class="auto">${fact('發售', p.release)}${fact('建議售價', p.msrp && money(p.msrp))}${fact('二手價', used && money(used), !style && pricing[jan])}</dl>
-    <button type="button" class="alt-link" data-act="editName">修改資料</button>　${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">官方頁面</a>` : web}`;
+    <button type="button" class="alt-link" data-act="editName">修改資料</button>　<button type="button" class="alt-link" data-act="openFb">查二手價</button>　${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">官方頁面</a>` : web}`;
   else if (failed[jan]) box.innerHTML = `<p class="found">搜尋沒有成功</p><p class="hint">${esc(failed[jan])}</p>${again}　<button type="button" class="alt-link" data-act="diag">檢查原因</button>　<button type="button" class="alt-link" data-act="editName">自己輸入</button>`;
   else {
     const raw = missed[jan] || [], noAuth = raw.find(x => /permission|authoriz|權限|授權/i.test(x));
@@ -1223,13 +1289,16 @@ function onProduct(jan) {
   if (!cur || cur.kind !== 'item' || cur.jan !== jan) return;
   const p = S.products[jan] || {}, ta = $('f_name'), hint = $('pHint');
   const style = $('f_style').value.trim();
-  PF.forEach(k => { const el = $('f_' + k); if (el && !cur.touched[k] && p[k] && !(k === 'used' && style)) el.value = p[k]; });
-  if (jan && !cur.touched.used) { const u = usedFor(jan, style, cur.id ? item(cur.id) : null); $('f_used').value = u == null ? '' : u; }
+  PF.forEach(k => { const el = $('f_' + k); if (el && !perStyle(k) && !cur.touched[k] && p[k]) el.value = p[k]; });
+  if (jan && !cur.touched.used) { const u = priceFor(jan, style, cur.id ? item(cur.id) : null); $('f_used').value = u.used == null ? '' : u.used; $('f_basis').value = u.basis || ''; }
   form.querySelector('label[for=f_used]').textContent = '台灣二手價' + (style ? '（這一款）' : '');
   const ruten = p.zh ? ' <a href="https://www.ruten.com.tw/find/?q=' + encodeURIComponent((p.zh + ' ' + style).trim()) + '" target="_blank" rel="noopener">看露天</a>' : '';
   $('pRate').textContent = p.jpy ? '建議售價由日本定價 ¥' + Number(p.jpy).toLocaleString('en-US') + ' 依匯率換算，不是台灣公告價' : '';
   $('pRate').hidden = !p.jpy;
-  $('pBasis').innerHTML = style && jan ? '有分款的要自己填，同款會一起更新。' + ruten : pricing[jan] ? '正在查露天行情' : esc(p.basis || '') + (p.zh ? ruten + '　<button type="button" class="alt-link" data-act="reprice">重新查</button>' : '');
+  const basis = $('f_basis').value, own = basis && !/露天/.test(basis);
+  $('pBasis').innerHTML = pricing[jan] && !style && !cur.touched.used ? '正在查露天行情'
+    : (basis ? esc(basis) : style && jan ? '有分款的要自己填，同款會一起更新。' : '') + ruten + (p.zh && !style && !cur.touched.used ? `　<button type="button" class="alt-link" data-act="reprice">${own ? '改用露天行情' : '重新查'}</button>` : '');
+  drawFb(); drawSeen();
   $('pThumb').innerHTML = thumb(jan, true, cur);
   drawImg();
   hint.innerHTML = !jan ? '' : looking[jan] ? '正在查品名，可以先填下面'
@@ -1294,7 +1363,7 @@ async function fillImages() {
 }
 function readForm() {
   const f = new FormData(form), d = {};
-  ['zh', 'style', 'name', 'model', 'release', 'cond', 'note', 'loc', 'channel', 'state', 'brand', 'kind', 'seller'].forEach(k => { if (f.has(k)) d[k] = String(f.get(k)).trim(); });
+  ['zh', 'style', 'name', 'model', 'release', 'cond', 'note', 'loc', 'channel', 'state', 'brand', 'kind', 'seller', 'basis'].forEach(k => { if (f.has(k)) d[k] = String(f.get(k)).trim(); });
   ['cost', 'price', 'amount', 'msrp', 'used', 'promo', 'market', 'ship'].forEach(k => { if (f.has(k)) d[k] = numOr(f.get(k)); });
   if (f.has('bought')) d.bought = f.get('bought') ? Date.parse(f.get('bought') + 'T00:00:00+08:00') || 0 : 0;
   if (f.has('qty')) d.qty = Math.max(1, Math.min(9999, parseInt(f.get('qty'), 10) || 1));
@@ -1303,15 +1372,18 @@ function readForm() {
 }
 
 function saveItem(only) {
+  takeSeen(); // 打了價錢還沒按「加入」就存檔，也算進去
   const d = readForm(), jan = cur.jan, id = cur.id, p = S.products[jan] || {};
   if (!jan && !d.zh) return fail('沒有條碼的商品要輸入名字', 'f_zh');
   if (id && d.qty < item(id).sold) return fail('已經賣出 ' + item(id).sold + ' 件，數量不能更少', 'f_qty');
   const fix = {};
   if (jan) PF.forEach(k => {
-    if (k === 'used' && d.style) { if (!cur.touched.used) delete d.used; return; } // 分款的二手價存在庫存，不動到條碼共用的價錢
-    if (cur.touched[k] && d[k] !== (p[k] == null ? '' : p[k])) fix[k] = d[k];
+    const hand = cur.touched[k === 'basis' ? 'used' : k];
+    if (perStyle(k) && d.style) { if (!hand) delete d[k]; return; } // 分款的二手價存在庫存，不動到條碼共用的價錢
+    if (hand && d[k] !== (p[k] == null ? '' : p[k])) fix[k] = d[k];
     delete d[k];
   });
+  if ('basis' in fix && !('used' in fix)) fix.used = p.used; // 價錢剛好一樣也要記成自己填的，之後才不會被自動查詢蓋掉
   if (!id && !jan && cur.img) { d.img = cur.img; d.imgSrc = cur.imgSrc; }
   const check = cur.check && !only, key = id || uid('A'), photos = cur.photos;
   if (check) d.ok = '是';
@@ -1745,10 +1817,13 @@ form.addEventListener('submit', e => {
   } else if (cur.kind === 'pin') { S.pin = $('f_pin').value.trim(); store.set('pin', S.pin); close(); boot(); }
   else close();
 });
-form.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'f_q' || e.target.id === 'f_same')) { e.preventDefault(); if (!e.isComposing && e.target.id === 'f_q') findByName(); } // 在找的欄位按 Enter 是搜尋，不是存檔
+form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'f_seen') { e.preventDefault(); ACT.seen(); }
+  if (e.key === 'Enter' && e.target.id === 'f_fbq') { e.preventDefault(); e.target.blur(); }
+  if (e.key === 'Enter' && (e.target.id === 'f_q' || e.target.id === 'f_same')) { e.preventDefault(); if (!e.isComposing && e.target.id === 'f_q') findByName(); } // 在找的欄位按 Enter 是搜尋，不是存檔
   if (e.key === 'Enter' && e.target.dataset.price) { e.preventDefault(); e.target.blur(); } });
 form.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'f_seen') takeSeen(); // 離開欄位就先收進來，回頭再填下一個不會接在一起
   if (!cur || cur.kind !== 'export') return;
   if (t.name === 'range') { cur.all = !!t.value; drawLots(); }
   else if (t.dataset.lot) { const id = cur.lots[t.dataset.lot].id; cur.off[t.checked ? 'delete' : 'add'](id); countLots(); }
@@ -1758,6 +1833,11 @@ form.addEventListener('input', e => {
   if (!cur) return;
   if (e.target.id === 'f_same') return findSame();
   if (cur.touched && PF.includes(e.target.name)) cur.touched[e.target.name] = true;
+  if (cur.kind === 'item') {
+    if (e.target.name === 'used') { cur.seen = []; $('f_basis').value = e.target.value.trim() ? '自己填的' : ''; onProduct(cur.jan); }
+    if (e.target.id === 'f_fbq') { cur.fbq = true; drawFb(); }
+    if (e.target.name === 'zh') drawFb();
+  }
   if (cur.kind === 'item' && e.target.name === 'styleChip') { $('f_style').value = e.target.value; onProduct(cur.jan); }
   if (cur.kind === 'item' && e.target.name === 'style') {
     form.querySelectorAll('[name=styleChip]').forEach(r => { r.checked = r.value === e.target.value.trim(); });
@@ -1902,7 +1982,12 @@ const ACT = {
   photoNow: () => { close(); $('file').click(); },
   editName: () => { cur.manual = true; if ($('pFacts')) $('pFacts').open = true; onProduct(cur.jan); $('f_zh').focus(); },
   relook: () => { const j = cur.jan; lookup(j, true, true); onProduct(j); },
-  reprice: () => { const j = cur.jan; findPrice(j, true); onProduct(j); },
+  reprice: () => { const j = cur.jan; findPrice(j, true, true); onProduct(j); },
+  openFb: () => { $('pFacts').open = true; $('pFb').scrollIntoView({ block: 'start' }); },
+  fb: a => { const q = a.dataset.q; form.querySelector(`[name=from][value=${a.dataset.from}]`).checked = true; if (q && navigator.clipboard) navigator.clipboard.writeText(q).then(() => toast('已複製「' + q + '」，沒自動搜尋就貼上'), () => {}); },
+  seen: () => { const el = $('f_seen'); if (!takeSeen() && !(cur.seen || []).length) toast('請輸入看到的價錢'); el.focus(); },
+  useShop: () => { cur.useShop = true; putSeen(); },
+  unseen: b => { cur.seen.splice(Number(b.dataset.v), 1); putSeen(); },
   pick: b => pick(b.dataset.v),
   noCode: () => { close(); setTimeout(() => { openItem(null, ''); $('f_zh').focus(); }, 0); },
   delItem: b => {
